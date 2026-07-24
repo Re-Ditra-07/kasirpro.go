@@ -1,0 +1,564 @@
+
+import React, { useState } from 'react';
+import { Product, StoreSettings } from '../types';
+import { Search, Pencil, Sparkles, Package, Lock, AlertTriangle } from 'lucide-react';
+
+interface InventoryProps {
+  products: Product[];
+  setProducts: React.Dispatch<React.SetStateAction<Product[]>>;
+  onDeleteProduct: (id: string) => void;
+  onAddActivityLog: (action: string, details: string, category: 'product' | 'transaction' | 'system') => void;
+  units: string[];
+  t: any;
+  settings: StoreSettings;
+}
+
+const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeleteProduct, onAddActivityLog, units, t, settings }) => {
+  const [isAdding, setIsAdding] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [filterCategory, setFilterCategory] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [formData, setFormData] = useState({
+    name: '',
+    resi: '',
+    price: '',
+    unit: units[0] || 'pcs',
+    category: 'BARANG',
+    costPrice: '',
+    supplier: ''
+  });
+
+  // Verification modal states for security edits and deletes
+  const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
+  const [verificationMode, setVerificationMode] = useState<'edit' | 'delete'>('edit');
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [inputPassword, setInputPassword] = useState('');
+  const [verificationError, setVerificationError] = useState('');
+
+  const formatNumberInput = (val: string) => {
+    const numericValue = String(val).replace(/\D/g, '');
+    return numericValue.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  };
+
+  const parseNumberInput = (val: string) => {
+    return String(val).replace(/\./g, '');
+  };
+
+  const handleOpenEdit = (product: Product) => {
+    if (!product || !product.id) return;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setEditingId(String(product.id));
+    setFormData({
+      name: product.name,
+      resi: product.resi || '',
+      price: String(product.price),
+      unit: product.unit,
+      category: product.category || 'BARANG',
+      costPrice: product.costPrice !== undefined ? String(product.costPrice) : '',
+      supplier: product.supplier || ''
+    });
+    setIsAdding(true);
+  };
+
+  const handleDelete = (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    if (!id) return;
+    
+    // Gated by Admin password per user request
+    setVerificationMode('delete');
+    setPendingDeleteId(id);
+    setIsVerificationModalOpen(true);
+    setInputPassword('');
+    setVerificationError('');
+  };
+
+  const saveProductChanges = () => {
+    const rawPriceStr = parseNumberInput(formData.price);
+    const rawPrice = parseFloat(rawPriceStr);
+    const rawCostPriceStr = parseNumberInput(formData.costPrice);
+    const rawCostPrice = formData.costPrice ? parseFloat(rawCostPriceStr) : 0;
+
+    const targetId = String(editingId);
+    const originalProduct = products.find(p => String(p.id).trim() === targetId);
+    const originalName = originalProduct ? originalProduct.name : '';
+    
+    setProducts(prev => prev.map(p => 
+      String(p.id).trim() === targetId 
+        ? { 
+            ...p, 
+            name: formData.name.trim(), 
+            resi: formData.resi.trim(),
+            price: rawPrice, 
+            unit: formData.unit, 
+            category: formData.category,
+            costPrice: isNaN(rawCostPrice) ? 0 : rawCostPrice,
+            supplier: formData.supplier.trim()
+          }
+        : p
+    ));
+
+    onAddActivityLog(
+      'Mengubah Barang',
+      `Mengubah detail barang "${originalName}" menjadi "${formData.name.trim()}" (${formData.category === 'JASA' ? 'Jasa' : 'Barang'}) dengan harga baru ${formatCurrency(rawPrice)}`,
+      'product'
+    );
+
+    setFormData({ name: '', resi: '', price: '', unit: units[0] || 'pcs', category: 'BARANG', costPrice: '', supplier: '' });
+    setIsAdding(false);
+    setEditingId(null);
+  };
+
+  const handleAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawPriceStr = parseNumberInput(formData.price);
+    const rawPrice = parseFloat(rawPriceStr);
+    
+    if (!formData.name.trim()) {
+      alert(t.name_empty_alert);
+      return;
+    }
+    if (isNaN(rawPrice) || rawPrice < 0) {
+      alert(t.price_invalid_alert);
+      return;
+    }
+
+    if (editingId) {
+      if (settings?.enableEditStockPassword) {
+        setVerificationMode('edit');
+        setIsVerificationModalOpen(true);
+        setInputPassword('');
+        setVerificationError('');
+      } else {
+        saveProductChanges();
+      }
+    } else {
+      const rawCostPriceStr = parseNumberInput(formData.costPrice);
+      const rawCostPrice = formData.costPrice ? parseFloat(rawCostPriceStr) : 0;
+
+      const newProduct: Product = {
+        id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        name: formData.name.trim(),
+        resi: formData.resi.trim(),
+        price: rawPrice,
+        unit: formData.unit,
+        category: formData.category,
+        costPrice: isNaN(rawCostPrice) ? 0 : rawCostPrice,
+        supplier: formData.supplier.trim()
+      };
+      setProducts(prev => [...prev, newProduct]);
+
+      onAddActivityLog(
+        'Menambah Barang',
+        `Menambah barang baru "${formData.name.trim()}" (${formData.category === 'JASA' ? 'Jasa' : 'Barang'}) seharga ${formatCurrency(rawPrice)}`,
+        'product'
+      );
+
+      setFormData({ name: '', resi: '', price: '', unit: units[0] || 'pcs', category: 'BARANG', costPrice: '', supplier: '' });
+      setIsAdding(false);
+      setEditingId(null);
+    }
+  };
+
+  const handleVerifyPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (verificationMode === 'edit') {
+      const targetPassword = settings?.editStockPassword || '4321';
+      if (inputPassword === targetPassword) {
+        setIsVerificationModalOpen(false);
+        setInputPassword('');
+        setVerificationError('');
+        saveProductChanges();
+      } else {
+        setVerificationError('Sandi Edit Stok salah! Pengubahan dibatalkan.');
+      }
+    } else {
+      const targetPassword = settings?.adminPassword || '1234';
+      if (inputPassword === targetPassword) {
+        setIsVerificationModalOpen(false);
+        setInputPassword('');
+        setVerificationError('');
+        
+        if (pendingDeleteId) {
+          const targetId = String(pendingDeleteId).trim();
+          const productToDelete = products.find(p => String(p.id).trim() === targetId);
+          if (productToDelete) {
+            onAddActivityLog(
+              'Hapus Barang',
+              `Menghapus produk "${productToDelete.name}" (${productToDelete.category === 'JASA' ? 'Jasa' : 'Barang'}) dari database`,
+              'product'
+            );
+          }
+          onDeleteProduct(targetId);
+          if (editingId === targetId) {
+            setIsAdding(false);
+            setEditingId(null);
+          }
+          setPendingDeleteId(null);
+        }
+      } else {
+        setVerificationError('Password Administrator salah! Penghapusan dibatalkan.');
+      }
+    }
+  };
+
+  const formatCurrency = (val: number) => 
+    new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
+
+  const filteredProducts = [...products].reverse().filter(p => {
+    const matchesCategory = filterCategory === 'ALL' ? true : p.category === filterCategory;
+    if (!matchesCategory) return false;
+
+    if (!searchQuery) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      p.name.toLowerCase().includes(q) ||
+      (p.category && p.category.toLowerCase().includes(q)) ||
+      (p.supplier && p.supplier.toLowerCase().includes(q)) ||
+      (p.resi && p.resi.toLowerCase().includes(q))
+    );
+  });
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-300">
+      <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-2">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold font-opensans text-slate-800 tracking-tight flex items-center gap-2.5">
+            <Package className="w-6 h-6 md:w-7 md:h-7 text-blue-600 shrink-0" />
+            {t.inventory}
+          </h1>
+          <p className="text-slate-500 text-xs md:text-sm mt-1 font-medium">{t.inventory_desc}</p>
+        </div>
+        
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-sm">
+            <button 
+              onClick={() => setFilterCategory('ALL')}
+              className={`px-4 py-1.5 rounded-lg text-[10px] font-black transition-all ${filterCategory === 'ALL' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}
+            >
+              {t.all}
+            </button>
+            <button 
+              onClick={() => setFilterCategory('BARANG')}
+              className={`px-4 py-1.5 rounded-lg text-[10px] font-black transition-all ${filterCategory === 'BARANG' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}
+            >
+              {t.goods}
+            </button>
+            <button 
+              onClick={() => setFilterCategory('JASA')}
+              className={`px-4 py-1.5 rounded-lg text-[10px] font-black transition-all ${filterCategory === 'JASA' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}
+            >
+              {t.service}
+            </button>
+          </div>
+
+          <div className="flex items-center bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-sm">
+            <Search className="text-slate-400 mr-2 w-4 h-4" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Cari nama, resi, supplier..."
+              className="bg-transparent border-none outline-none font-bold text-slate-700 text-xs w-48 placeholder-slate-400"
+            />
+          </div>
+
+          <button 
+            type="button"
+            onClick={() => {
+              setEditingId(null);
+              setFormData({ name: '', resi: '', price: '', unit: units[0] || 'pcs', category: 'BARANG', costPrice: '', supplier: '' });
+              setIsAdding(true);
+            }}
+            className="bg-blue-600 text-white px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 active:scale-95 text-xs"
+          >
+            <svg className="pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            {t.add_product}
+          </button>
+        </div>
+      </header>
+
+      {isAdding && (
+        <div className={`p-5 rounded-xl shadow-md border animate-in zoom-in-95 duration-200 ${editingId ? 'bg-amber-50 border-amber-200' : 'bg-white border-blue-100'}`}>
+          <div className="mb-4">
+            <h3 className="text-lg font-bold text-slate-800">
+              {editingId ? t.edit_product : 'Tambah Produk / Jasa'}
+            </h3>
+          </div>
+          
+          <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+            {/* Row 1 */}
+            <div className="md:col-span-5">
+              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.product_name_label}</label>
+              <input 
+                autoFocus
+                type="text" 
+                required
+                value={formData.name}
+                onChange={e => setFormData({...formData, name: e.target.value})}
+                placeholder={t.product_name_placeholder}
+                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.resi}</label>
+              <input 
+                type="text" 
+                value={formData.resi}
+                onChange={e => setFormData({...formData, resi: e.target.value})}
+                placeholder="Ex: RESI-01"
+                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
+              />
+            </div>
+            <div className="md:col-span-4">
+              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.price}</label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">Rp</span>
+                <input 
+                  type="text" 
+                  required
+                  inputMode="numeric"
+                  value={formatNumberInput(formData.price)}
+                  onChange={e => setFormData({...formData, price: parseNumberInput(e.target.value)})}
+                  placeholder="0"
+                  className="w-full pl-9 pr-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm transition-all text-xs"
+                />
+              </div>
+            </div>
+            
+            {/* Row 2 */}
+            <div className="md:col-span-3">
+              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.category}</label>
+              <select 
+                value={formData.category}
+                onChange={e => setFormData({...formData, category: e.target.value})}
+                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm text-xs"
+              >
+                <option value="BARANG">{t.goods}</option>
+                <option value="JASA">{t.service}</option>
+              </select>
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.sat}</label>
+              <select 
+                value={formData.unit}
+                onChange={e => setFormData({...formData, unit: e.target.value})}
+                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm text-xs"
+              >
+                {units.map(u => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.cost_price}</label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">Rp</span>
+                <input 
+                  type="text" 
+                  inputMode="numeric"
+                  value={formatNumberInput(formData.costPrice)}
+                  onChange={e => setFormData({...formData, costPrice: parseNumberInput(e.target.value)})}
+                  placeholder="0"
+                  className="w-full pl-9 pr-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm transition-all text-xs"
+                />
+              </div>
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.supplier}</label>
+              <input 
+                type="text" 
+                value={formData.supplier}
+                onChange={e => setFormData({...formData, supplier: e.target.value})}
+                placeholder="Ex: PT. Jaya Abadi"
+                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
+              />
+            </div>
+            <div className="md:col-span-12 flex justify-end gap-2 mt-2 border-t pt-4 border-slate-200/50">
+              <button 
+                type="button" 
+                onClick={() => { setIsAdding(false); setEditingId(null); }}
+                className="px-4 py-2 text-slate-500 font-bold hover:bg-slate-100 rounded-lg transition-colors text-xs"
+              >
+                {t.cancel}
+              </button>
+              <button 
+                type="submit" 
+                className={`${editingId ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'} text-white px-5 py-2 rounded-lg font-bold transition-all active:scale-95 shadow-md text-xs`}
+              >
+                {editingId ? t.save_changes : t.add_to_db}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 text-slate-400 text-[10px] font-bold uppercase tracking-widest border-b border-slate-100">
+                <th className="px-4 py-3">{t.product_name}</th>
+                <th className="px-4 py-3">{t.resi}</th>
+                <th className="px-4 py-3">{t.category}</th>
+                <th className="px-4 py-3">{t.sat}</th>
+                <th className="px-4 py-3">{t.cost_price}</th>
+                <th className="px-4 py-3">{t.price}</th>
+                <th className="px-4 py-3">{t.supplier}</th>
+                <th className="px-4 py-3 text-center">{t.action}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredProducts.map(p => (
+                <tr key={String(p.id)} className={`group hover:bg-slate-50/50 transition-all duration-200 ${editingId === String(p.id) ? 'bg-amber-50/50' : ''}`}>
+                  <td className="px-4 py-2.5">
+                    <p className={`font-bold transition-colors ${editingId === String(p.id) ? 'text-amber-700' : 'text-slate-800'}`}>{p.name}</p>
+                    {editingId === String(p.id) && <span className="text-[9px] font-black text-amber-500 uppercase tracking-widest animate-pulse">{t.editing_now}</span>}
+                  </td>
+                  <td className="px-4 py-2.5 text-slate-500 font-bold text-xs">
+                    {p.resi || '-'}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                      p.category === 'JASA' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'
+                    }`}>
+                      {p.category === 'JASA' ? t.service : t.goods}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-slate-500 font-bold text-xs uppercase">{p.unit}</td>
+                  <td className="px-4 py-2.5 font-black text-slate-600 tracking-tight text-xs">
+                    {formatCurrency(p.costPrice || 0)}
+                  </td>
+                  <td className="px-4 py-2.5 font-black text-blue-600 tracking-tight">
+                    {formatCurrency(p.price)}
+                  </td>
+                  <td className="px-4 py-2.5 text-slate-500 font-bold text-xs">
+                    {p.supplier || '-'}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <div className="flex justify-center items-center gap-1.5">
+                       <button 
+                        type="button"
+                        onClick={() => handleOpenEdit(p)}
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all shadow-sm group/btn ${
+                          editingId === String(p.id) ? 'bg-amber-500 text-white' : 'bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white'
+                        }`}
+                        title="Edit Item"
+                       >
+                         <svg className="pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                         </svg>
+                       </button>
+                       <button 
+                        type="button"
+                        onClick={(e) => handleDelete(e, p.id)}
+                        className="w-8 h-8 rounded-lg bg-red-50 text-red-500 flex items-center justify-center hover:bg-red-500 hover:text-white transition-all shadow-sm active:scale-90"
+                        title="Hapus Item"
+                       >
+                         <svg className="pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                           <polyline points="3 6 5 6 21 6"></polyline>
+                           <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                           <line x1="10" y1="11" x2="10" y2="17"></line>
+                           <line x1="14" y1="11" x2="14" y2="17"></line>
+                         </svg>
+                       </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {filteredProducts.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-6 py-32 text-center">
+                    <div className="flex flex-col items-center opacity-30">
+                      <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center mb-6">
+                        <Package className="w-12 h-12 text-slate-400" />
+                      </div>
+                      <p className="text-sm font-bold uppercase tracking-widest text-slate-400">{t.empty_db}</p>
+                      <p className="text-xs text-slate-300 mt-2">{t.empty_db_desc}</p>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Verification Modal for Inventory editing / deleting */}
+      {isVerificationModalOpen && (
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-6 text-center space-y-4">
+              <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-lg font-black text-slate-800">
+                  {verificationMode === 'edit' ? 'Sandi Edit Stok Dibutuhkan' : 'Hapus Stok Membutuhkan Admin'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {verificationMode === 'edit'
+                    ? 'Masukkan sandi khusus edit stok untuk menyimpan perubahan barang.'
+                    : 'Fitur penghapusan stok membutuhkan Password Administrator.'}
+                </p>
+              </div>
+            </div>
+            
+            <form onSubmit={handleVerifyPassword} className="p-6 pt-0 space-y-4">
+              <div className="space-y-2">
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                  {verificationMode === 'edit' ? 'Sandi Edit Stok' : 'Password Administrator'}
+                </label>
+                <input 
+                  type="password"
+                  value={inputPassword}
+                  onChange={(e) => {
+                    setInputPassword(e.target.value);
+                    if (verificationError) setVerificationError('');
+                  }}
+                  placeholder="Masukkan password..."
+                  className="w-full px-4 py-3 bg-slate-50 text-slate-900 rounded-xl border border-slate-100 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none transition-all shadow-inner font-medium text-sm font-bold"
+                  autoFocus
+                />
+                {verificationError && (
+                  <p className="text-xs text-red-500 font-bold flex items-center gap-1">
+                    <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" /> {verificationError}
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsVerificationModalOpen(false);
+                    setInputPassword('');
+                    setVerificationError('');
+                    setPendingDeleteId(null);
+                  }}
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-xl transition-all"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-100 transition-all active:scale-95"
+                >
+                  Verifikasi
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+};
+
+export default Inventory;

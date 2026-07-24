@@ -1,0 +1,7 @@
+{
+  "name": "KasirPro Elite - Advanced POS System",
+  "description": "A professional-grade point of sale application with real-time inventory management, customizable invoices, and intelligent market insights powered by Gemini.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
