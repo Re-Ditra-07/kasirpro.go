@@ -50,7 +50,8 @@ jobs:
           Write-Host "=== MEMASANG DEPENDENSI PROYEK DASAR ==="
           npm install --legacy-peer-deps
 
-          Write-Host "=== MEMASANG BINARY WINDOWS NATIVE & DESKTOP TOOLS ==="
+          Write-Host "=== MEMASANG BINARY WINDOWS NATIVE, PEER DEPS & DESKTOP TOOLS ==="
+          npm install --legacy-peer-deps react-is@^19.0.0
           npm install --save-dev --legacy-peer-deps @esbuild/win32-x64 typescript@5.7.2 electron@^33.2.0 electron-builder@^25.1.8
 
           # Hapus modul C++ node-canvas (bawaan opsional server) agar node-gyp tidak terpancing
