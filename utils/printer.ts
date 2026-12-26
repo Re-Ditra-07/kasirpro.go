@@ -331,6 +331,11 @@ export function formatPrinterError(err: any, mode: PrinterConfig['mode']): strin
     }
   }
   if (msg.toLowerCase().includes('no device selected') || msg.toLowerCase().includes('no port selected') || msg.toLowerCase().includes('cancelled')) {
+    if (mode === 'webusb' || mode === 'webserial' || mode === 'webbluetooth') {
+      return isDesktopApp()
+        ? 'Tidak ada perangkat dipilih atau perangkat tidak dapat diakses oleh WebUSB. Untuk printer yang sudah terinstall driver Windows, gunakan mode "Driver Windows (Otomatis)" agar langsung terbaca tanpa perlu Pilih Printer USB.'
+        : 'Pemilihan perangkat dibatalkan atau tidak ada perangkat terdeteksi. Jika printer memakai driver Windows, gunakan mode "Dialog Browser" atau "QZ Tray".';
+    }
     return 'Pemilihan perangkat dibatalkan.';
   }
   if (msg.toLowerCase().includes('access denied') || msg.toLowerCase().includes('claiminterface')) {

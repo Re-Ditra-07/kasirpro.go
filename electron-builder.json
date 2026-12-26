@@ -9,10 +9,20 @@
     "dist/**/*",
     "electron/**/*",
     "build/icon.ico",
+    "build/icon.png",
     "package.json",
     "!**/node_modules/**"
   ],
   "asar": true,
+  "asarUnpack": [
+    "build/**/*"
+  ],
+  "extraResources": [
+    {
+      "from": "build/icon.ico",
+      "to": "icon.ico"
+    }
+  ],
   "forceCodeSigning": false,
   "npmRebuild": false,
   "nodeGypRebuild": false,
