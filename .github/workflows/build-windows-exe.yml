@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build & Kemas Windows EXE (Faiz Fahmi ID Engine)
+    name: Build & Kemas Windows EXE (DITRA STUDIO Engine)
     runs-on: windows-latest
 
     steps:
@@ -83,13 +83,13 @@ jobs:
         run: |
           Write-Host "=== ANALISIS KEMAMPUAN PORTABILITAS APLIKASI ==="
           Write-Host "Status      : PORTABLE VERIFIED"
-          Write-Host "By          : FAIZ_FAHMI_ID"
+          Write-Host "By          : DITRA_STUDIO_ID"
 
           $statusContent = @"
           ======================================================================
           LAPORAN STATUS PORTABILITAS APLIKASI
           Engine   : Windows EXE Packaging Engine - Cloud Build Edition
-          Penyusun : BY: FAIZ_FAHMI_ID
+          Penyusun : BY: DITRA_STUDIO_ID
           ======================================================================
 
           STATUS PORTABILITAS: PORTABLE VERIFIED
@@ -165,7 +165,7 @@ jobs:
             }
             $installerGuide = @"
           PANDUAN PEMASANGAN (INSTALLER WINDOWS)
-          BY: FAIZ_FAHMI_ID
+          BY: DITRA_STUDIO_ID
           1. Klik ganda pada file Setup .exe.
           2. Ikuti instruksi pada layar hingga shortcut dibuat di Desktop & Start Menu.
           "@
@@ -192,7 +192,7 @@ jobs:
 
           $portableGuide = @"
           PANDUAN APLIKASI PORTABEL (TANPA INSTALASI)
-          BY: FAIZ_FAHMI_ID
+          BY: DITRA_STUDIO_ID
           1. File Portable .exe atau isi arsip zip portabel dapat langsung dijalankan.
           2. Tidak memerlukan hak Administrator dan siap dibawa di flashdisk.
           "@
@@ -302,7 +302,7 @@ jobs:
 
           $summaryLines = @(
             "# Windows EXE Packaging Engine — Hasil Build",
-            "**Penyusun**: BY: FAIZ_FAHMI_ID",
+            "**Penyusun**: BY: DITRA_STUDIO_ID",
             "**Status Portabilitas**: ``PORTABLE VERIFIED``",
             "",
             "### Struktur Folder DOWNLOAD:",
@@ -354,4 +354,4 @@ jobs:
             }
           }
           Write-Host "Pembersihan selesai. Workspace runner tetap rapi dan aman."
-          Write-Host "BY: FAIZ_FAHMI_ID"
+          Write-Host "BY: DITRA_STUDIO_ID"
