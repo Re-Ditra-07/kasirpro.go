@@ -511,7 +511,17 @@ const App: React.FC = () => {
         </div>
       </main>
       <div id="print-area" className="hidden print:block">
-        {currentTransaction && <PrintInvoice transaction={currentTransaction} settings={settings} paperSize={paperSize} invoiceType={settings.enableDelivery === false ? 'main' : invoiceType} t={t} />}
+        {currentTransaction && (
+          <PrintInvoice
+            transaction={currentTransaction}
+            settings={settings}
+            paperSize={paperSize}
+            invoiceType={settings.enableDelivery === false ? 'main' : invoiceType}
+            customWidth={settings.savedCustomSize?.width}
+            customHeight={settings.savedCustomSize?.height}
+            t={t}
+          />
+        )}
       </div>
       {currentTransaction && (
         <InvoicePreviewModal
@@ -521,7 +531,14 @@ const App: React.FC = () => {
             handleCompleteTransaction(currentTransaction, true);
             setIsPreviewOpen(false); 
             if (mode === 'print') {
-              setTimeout(() => window.print(), 200); 
+              document.body.classList.remove('printing-test');
+              setTimeout(() => {
+                try {
+                  window.print();
+                } catch (err) {
+                  console.error('Gagal membuka dialog cetak:', err);
+                }
+              }, 150);
             }
           }}
           transaction={currentTransaction}

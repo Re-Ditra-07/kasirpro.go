@@ -18,15 +18,21 @@ const BT_PRINTER_SERVICES = [
 ];
 
 export interface PrinterSupport {
+  desktop: boolean;
   webusb: boolean;
   webserial: boolean;
   webbluetooth: boolean;
   isSecureContext: boolean;
 }
 
+export function isDesktopApp(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.desktopPrinter?.isDesktop);
+}
+
 export function getPrinterApiSupport(): PrinterSupport {
   const nav = typeof navigator !== 'undefined' ? (navigator as any) : {};
   return {
+    desktop: isDesktopApp(),
     webusb: Boolean(nav.usb),
     webserial: Boolean(nav.serial),
     webbluetooth: Boolean(nav.bluetooth),
@@ -35,6 +41,7 @@ export function getPrinterApiSupport(): PrinterSupport {
 }
 
 export interface LivePrinterState {
+  desktopAvailable: boolean;
   qzConnected: boolean;
   usbConnectedName: string | null;
   serialConnected: boolean;
@@ -43,6 +50,7 @@ export interface LivePrinterState {
 
 export function getLivePrinterState(): LivePrinterState {
   return {
+    desktopAvailable: isDesktopApp(),
     qzConnected: Boolean(qz?.websocket?.isActive?.()),
     usbConnectedName: activeUsbDevice?.opened
       ? activeUsbDevice.productName || `USB Printer (${activeUsbDevice.vendorId}:${activeUsbDevice.productId})`
@@ -53,6 +61,147 @@ export function getLivePrinterState(): LivePrinterState {
         ? activeBluetoothDevice.name || 'Printer Bluetooth'
         : null,
   };
+}
+
+// =========================================================================
+// 0. ELECTRON DESKTOP — Native Windows / OS Printer Drivers (Zero Setup)
+// =========================================================================
+
+export async function listDesktopPrinters(): Promise<DesktopPrinterInfo[]> {
+  if (!window.desktopPrinter) {
+    throw new Error('Fitur driver Windows otomatis hanya tersedia di aplikasi Desktop (.EXE).');
+  }
+  return await window.desktopPrinter.getPrinters();
+}
+
+export async function printImageViaDesktop(
+  printerName: string | undefined,
+  dataUrl: string,
+  paperSize: PaperSize,
+  silent: boolean,
+  customWidth?: number,
+  customHeight?: number
+): Promise<void> {
+  if (!window.desktopPrinter) {
+    throw new Error('Fitur driver Windows otomatis hanya tersedia di aplikasi Desktop (.EXE).');
+  }
+
+  const widthMm =
+    paperSize === 'A4'
+      ? 210
+      : paperSize === 'A5'
+      ? 148
+      : paperSize === 'Thermal'
+      ? 80
+      : paperSize === 'Thermal50'
+      ? 50
+      : customWidth || 100;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    @page { size: ${widthMm}mm auto; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { background: #ffffff; width: 100%; }
+    img { width: 100%; height: auto; display: block; }
+  </style>
+</head>
+<body>
+  <img src="${dataUrl}" alt="Nota" />
+</body>
+</html>`;
+
+  const result = await window.desktopPrinter.printHtml({
+    html,
+    deviceName: printerName || undefined,
+    silent,
+  });
+
+  if (!result.ok) {
+    throw new Error(result.error || 'Gagal mencetak ke driver printer Windows.');
+  }
+}
+
+export async function printTestViaDesktop(printerName: string | undefined, storeName: string): Promise<void> {
+  if (!window.desktopPrinter) {
+    throw new Error('Fitur driver Windows otomatis hanya tersedia di aplikasi Desktop (.EXE).');
+  }
+  const nowStr = new Date().toLocaleString('id-ID');
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { font-family: Arial, sans-serif; padding: 24px; color: #000; background: #fff; }
+    .box { border: 2px dashed #0f172a; border-radius: 12px; padding: 20px; max-width: 420px; margin: 0 auto; }
+    h2 { margin: 0 0 8px 0; font-size: 18px; }
+    p { margin: 4px 0; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>TES CETAK BERHASIL</h2>
+    <p><strong>Toko:</strong> ${escapeHtml(storeName)}</p>
+    <p><strong>Driver Printer:</strong> ${escapeHtml(printerName || 'Default Sistem')}</p>
+    <p><strong>Waktu:</strong> ${escapeHtml(nowStr)}</p>
+    <p style="margin-top:12px;">Koneksi printer KasirPro Elite siap digunakan.</p>
+  </div>
+</body>
+</html>`;
+
+  const result = await window.desktopPrinter.printHtml({
+    html,
+    deviceName: printerName || undefined,
+    silent: true,
+  });
+
+  if (!result.ok) {
+    throw new Error(result.error || 'Gagal menjalankan tes cetak.');
+  }
+}
+
+export function triggerBrowserTestPrint(): void {
+  document.body.classList.add('printing-test');
+  const mql = typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
+  let cleaned = false;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    document.body.classList.remove('printing-test');
+    window.removeEventListener('afterprint', cleanup);
+    if (mql) {
+      if (typeof mql.removeEventListener === 'function') {
+        mql.removeEventListener('change', onMediaChange);
+      } else if (typeof (mql as any).removeListener === 'function') {
+        (mql as any).removeListener(onMediaChange);
+      }
+    }
+  };
+
+  const onMediaChange = (e: MediaQueryListEvent | MediaQueryList) => {
+    if (!e.matches) cleanup();
+  };
+
+  window.addEventListener('afterprint', cleanup);
+  if (mql) {
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onMediaChange);
+    } else if (typeof (mql as any).addListener === 'function') {
+      (mql as any).addListener(onMediaChange);
+    }
+  }
+
+  setTimeout(() => {
+    try {
+      window.print();
+    } catch (err) {
+      cleanup();
+      throw err;
+    }
+  }, 120);
 }
 
 // =========================================================================
@@ -175,7 +324,7 @@ export function formatPrinterError(err: any, mode: PrinterConfig['mode']): strin
       msg.toLowerCase().includes('connection refused') ||
       msg.toLowerCase().includes('failed to connect')
     ) {
-      return 'QZ Tray belum berjalan di komputer ini. Pastikan aplikasi QZ Tray sudah terinstall dan aktif di system tray, lalu klik Hubungkan lagi.';
+      return 'QZ Tray belum berjalan di komputer ini. Pastikan aplikasi QZ Tray sudah terinstall dan aktif di system tray, lalu klik Hubungkan lagi. Atau gunakan mode Dialog Browser.';
     }
     if (msg.toLowerCase().includes('blocked') || msg.toLowerCase().includes('rejected') || msg.toLowerCase().includes('denied')) {
       return 'Izin akses ditolak di QZ Tray. Klik Allow pada jendela konfirmasi QZ Tray.';
@@ -185,7 +334,7 @@ export function formatPrinterError(err: any, mode: PrinterConfig['mode']): strin
     return 'Pemilihan perangkat dibatalkan.';
   }
   if (msg.toLowerCase().includes('access denied') || msg.toLowerCase().includes('claiminterface')) {
-    return 'Perangkat USB sedang digunakan oleh driver/aplikasi lain (tutup aplikasi cetak lain atau gunakan mode QZ Tray / Dialog Browser).';
+    return 'Perangkat USB sedang dipakai driver Windows. Gunakan mode Dialog Browser (atau Driver Windows Otomatis di aplikasi .EXE / QZ Tray) untuk mencetak.';
   }
   return msg || 'Terjadi kesalahan saat menghubungkan ke printer.';
 }
@@ -659,11 +808,21 @@ export async function printTestDirect(settings: StoreSettings): Promise<void> {
   const cfg = settings.printerConfig || { mode: 'browser' };
   const widthMm = cfg.thermalWidth || 58;
 
+  if (cfg.mode === 'desktop') {
+    await printTestViaDesktop(cfg.selectedPrinterName, settings.name || 'KasirPro Elite');
+    return;
+  }
+
   if (cfg.mode === 'qz') {
     if (!cfg.selectedPrinterName) {
       throw new Error('Pilih salah satu driver printer terlebih dahulu.');
     }
     await printTestViaQz(cfg.selectedPrinterName, settings.name || 'KasirPro Elite');
+    return;
+  }
+
+  if (cfg.mode === 'browser') {
+    triggerBrowserTestPrint();
     return;
   }
 
@@ -675,7 +834,7 @@ export async function printTestDirect(settings: StoreSettings): Promise<void> {
   } else if (cfg.mode === 'webbluetooth') {
     await writeBytesToBluetooth(bytes);
   } else {
-    window.print();
+    triggerBrowserTestPrint();
   }
 }
 
@@ -690,6 +849,22 @@ export async function printTransactionDirect(
 ): Promise<void> {
   const cfg = settings.printerConfig || { mode: 'browser' };
   const widthMm = cfg.thermalWidth || 58;
+
+  if (cfg.mode === 'desktop') {
+    const dataUrl = await captureDataUrl();
+    if (!dataUrl) {
+      throw new Error('Gagal menyiapkan gambar nota untuk dicetak.');
+    }
+    await printImageViaDesktop(
+      cfg.selectedPrinterName,
+      dataUrl,
+      paperSize,
+      cfg.autoPrintDirect !== false,
+      customWidth,
+      customHeight
+    );
+    return;
+  }
 
   if (cfg.mode === 'qz') {
     if (!cfg.selectedPrinterName) {
@@ -715,6 +890,7 @@ export async function printTransactionDirect(
 
 export function getActivePrinterLabel(config?: PrinterConfig): string {
   if (!config || config.mode === 'browser') return 'Dialog Browser';
+  if (config.mode === 'desktop') return config.selectedPrinterName || 'Driver Windows (Default)';
   if (config.mode === 'qz') return config.selectedPrinterName || 'QZ Tray (belum dipilih)';
   if (config.mode === 'webusb') return config.usbDeviceName || 'Thermal USB';
   if (config.mode === 'webserial') return `Thermal Serial (${config.serialBaudRate || 9600})`;

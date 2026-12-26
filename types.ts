@@ -62,7 +62,7 @@ export interface InvoiceThemeColors {
   secondary: string;
 }
 
-export type PrinterConnectionMode = 'browser' | 'qz' | 'webusb' | 'webserial' | 'webbluetooth';
+export type PrinterConnectionMode = 'browser' | 'desktop' | 'qz' | 'webusb' | 'webserial' | 'webbluetooth';
 
 export interface PrinterConfig {
   mode: PrinterConnectionMode;

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bluetooth,
   Cable,
   Check,
   CheckCircle2,
   ExternalLink,
+  HardDrive,
   Loader2,
   Monitor,
   Printer,
@@ -24,9 +26,12 @@ import {
   disconnectSerialPrinter,
   disconnectUsbPrinter,
   formatPrinterError,
+  getActivePrinterLabel,
   getLivePrinterState,
   getPairedUsbPrinters,
   getPrinterApiSupport,
+  isDesktopApp,
+  listDesktopPrinters,
   printTestDirect,
 } from '../utils/printer';
 
@@ -57,6 +62,13 @@ const MODE_OPTIONS: Array<{
     desc: 'Menampilkan semua driver printer terinstall lewat jendela cetak standar.',
     badge: 'Bawaan',
     icon: Monitor,
+  },
+  {
+    id: 'desktop',
+    label: 'Driver Windows (Otomatis)',
+    desc: 'Membaca langsung semua driver printer di Windows tanpa QZ Tray & cetak langsung.',
+    badge: 'Desktop .EXE',
+    icon: HardDrive,
   },
   {
     id: 'qz',
@@ -96,8 +108,10 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
   const cfg: PrinterConfig = { ...DEFAULT_PRINTER_CONFIG, ...(settings.printerConfig || {}) };
   const support = getPrinterApiSupport();
 
+  const desktopMode = isDesktopApp();
   const [isBusy, setIsBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [desktopPrinters, setDesktopPrinters] = useState<DesktopPrinterInfo[]>([]);
   const [qzPrinters, setQzPrinters] = useState<string[]>([]);
   const [qzDefaultPrinter, setQzDefaultPrinter] = useState<string | null>(null);
   const [pairedUsb, setPairedUsb] = useState<Array<{ productName: string; vendorId: number; productId: number }>>([]);
@@ -118,16 +132,75 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
     }));
   };
 
+  const handleLoadDesktopPrinters = async (silent = false) => {
+    if (!desktopMode) {
+      if (!silent) {
+        setFeedback({
+          type: 'info',
+          message: 'Mode Driver Windows (Otomatis) aktif saat aplikasi dijalankan sebagai file .EXE Windows.',
+        });
+      }
+      return;
+    }
+
+    setIsBusy(true);
+    if (!silent) setFeedback(null);
+    try {
+      const printers = await listDesktopPrinters();
+      setDesktopPrinters(printers);
+      refreshLiveState();
+
+      if (printers.length === 0) {
+        if (!silent) {
+          setFeedback({
+            type: 'info',
+            message: 'Belum ada driver printer yang terdeteksi di sistem Windows ini.',
+          });
+        }
+      } else {
+        const defaultPrinter = printers.find((p) => p.isDefault);
+        const currentValid =
+          cfg.selectedPrinterName && printers.some((p) => p.name === cfg.selectedPrinterName);
+        if (!currentValid) {
+          const chosen = defaultPrinter?.name || printers[0].name;
+          updateConfig({ selectedPrinterName: chosen });
+        }
+        if (!silent) {
+          setFeedback({
+            type: 'success',
+            message: `Berhasil membaca ${printers.length} driver printer yang terinstall di Windows.`,
+          });
+          onAddActivityLog(
+            'Baca Driver Windows',
+            `Berhasil membaca ${printers.length} driver printer dari sistem Windows.`,
+            'system'
+          );
+        }
+      }
+    } catch (err) {
+      setFeedback({ type: 'error', message: formatPrinterError(err, 'desktop') });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   useEffect(() => {
     refreshLiveState();
+    if (desktopMode) {
+      handleLoadDesktopPrinters(true);
+    }
     if (support.webusb) {
       getPairedUsbPrinters().then(setPairedUsb);
     }
+    return () => {
+      document.body.classList.remove('printing-test');
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const isModeConnected = () => {
     if (cfg.mode === 'browser') return true;
+    if (cfg.mode === 'desktop') return desktopMode && desktopPrinters.length > 0;
     if (cfg.mode === 'qz') return liveState.qzConnected;
     if (cfg.mode === 'webusb') return Boolean(liveState.usbConnectedName);
     if (cfg.mode === 'webserial') return liveState.serialConnected;
@@ -289,6 +362,12 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
     setIsBusy(true);
     setFeedback(null);
     try {
+      if (cfg.mode === 'browser') {
+        setFeedback({
+          type: 'info',
+          message: 'Membuka jendela cetak browser dengan halaman tes cetak...',
+        });
+      }
       await printTestDirect(settings);
       if (cfg.mode !== 'browser') {
         setFeedback({ type: 'success', message: 'Perintah tes cetak berhasil dikirim ke printer.' });
@@ -326,6 +405,12 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
           <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-400'}`} />
           {cfg.mode === 'browser'
             ? 'Siap (Dialog Browser)'
+            : cfg.mode === 'desktop'
+            ? desktopMode
+              ? desktopPrinters.length > 0
+                ? `${desktopPrinters.length} Driver Terbaca`
+                : 'Mode Desktop Siap'
+              : 'Khusus .EXE Windows'
             : connected
             ? 'Terhubung'
             : 'Belum Terhubung'}
@@ -363,7 +448,7 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
               </div>
               <p className="text-[10px] text-slate-500 leading-snug">{opt.desc}</p>
               <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded w-fit">
-                {opt.badge}
+                {opt.id === 'desktop' && desktopMode ? 'Rekomendasi EXE' : opt.badge}
               </span>
             </button>
           );
@@ -385,6 +470,95 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
             >
               <Printer className="w-3.5 h-3.5" /> Tes Cetak Browser
             </button>
+          </div>
+        )}
+
+        {/* ELECTRON DESKTOP (NATIVE WINDOWS PRINTER DRIVERS) */}
+        {cfg.mode === 'desktop' && (
+          <div className="space-y-3">
+            {!desktopMode ? (
+              <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-[11px] flex items-start gap-2 leading-relaxed">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Saat ini aplikasi berjalan di browser web. Mode <strong>Driver Windows (Otomatis)</strong> aktif secara otomatis saat Anda membuka aplikasi versi <strong>Windows (.EXE)</strong> — langsung membaca semua driver printer Windows tanpa perlu QZ Tray. Untuk mencetak dari browser sekarang, pilih <strong>Dialog Browser</strong> atau <strong>QZ Tray</strong>.
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
+                    Aplikasi desktop <strong>.EXE</strong> membaca langsung daftar driver printer yang terinstall di Windows <strong>tanpa perlu QZ Tray</strong> atau konfigurasi tambahan.
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleLoadDesktopPrinters(false)}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all active:scale-95 inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                      Refresh Driver
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={handleTestPrint}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all active:scale-95 inline-flex items-center gap-1.5"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Tes Cetak
+                    </button>
+                  </div>
+                </div>
+
+                {desktopPrinters.length > 0 ? (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      Driver Printer Windows Terdeteksi ({desktopPrinters.length})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {desktopPrinters.map((printer) => {
+                        const selected = cfg.selectedPrinterName === printer.name;
+                        return (
+                          <button
+                            key={printer.name}
+                            type="button"
+                            onClick={() => {
+                              updateConfig({ selectedPrinterName: printer.name });
+                              setFeedback({
+                                type: 'success',
+                                message: `Driver aktif diatur ke: ${printer.displayName || printer.name}`,
+                              });
+                            }}
+                            className={`text-left px-3 py-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 ${
+                              selected
+                                ? 'bg-blue-50 border-blue-500 text-blue-900'
+                                : 'bg-white border-slate-200 hover:border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Printer className={`w-4 h-4 shrink-0 ${selected ? 'text-blue-600' : 'text-slate-400'}`} />
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold truncate">{printer.displayName || printer.name}</p>
+                                {printer.isDefault && (
+                                  <span className="text-[9px] font-bold text-emerald-700 uppercase tracking-wider">
+                                    Default Sistem
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            {selected && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Belum ada driver printer terdeteksi. Pastikan printer sudah terinstall di Control Panel Windows lalu klik <strong>Refresh Driver</strong>.
+                  </p>
+                )}
+              </>
+            )}
           </div>
         )}
 
@@ -784,6 +958,35 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* Portal test print slip outside #root so @media print can print it cleanly */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div id="test-print-area">
+            <div className="max-w-md mx-auto border-2 border-dashed border-slate-900 rounded-xl p-6 text-slate-900 bg-white">
+              <h2 className="text-lg font-black tracking-tight uppercase mb-1">
+                {settings.name || 'KasirPro Elite'}
+              </h2>
+              {settings.address && <p className="text-xs text-slate-700">{settings.address}</p>}
+              {settings.phone && <p className="text-xs text-slate-700 mb-3">WA: {settings.phone}</p>}
+              <div className="border-t border-b border-dashed border-slate-400 py-3 my-3 space-y-1 text-xs">
+                <p className="text-sm font-black uppercase tracking-wide text-emerald-700">
+                  TES CETAK BERHASIL
+                </p>
+                <p>
+                  <strong>Mode Printer:</strong> {getActivePrinterLabel(cfg)}
+                </p>
+                <p>
+                  <strong>Waktu Cetak:</strong> {new Date().toLocaleString('id-ID')}
+                </p>
+              </div>
+              <p className="text-xs text-slate-600">
+                Jika halaman ini tercetak dengan jelas, koneksi printer sudah siap digunakan untuk mencetak nota penjualan.
+              </p>
+            </div>
+          </div>,
+          document.body
+        )}
     </section>
   );
 };

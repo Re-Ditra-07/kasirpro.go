@@ -29,3 +29,26 @@ declare module "qz-tray" {
   const qz: QzApi;
   export default qz;
 }
+
+interface DesktopPrinterInfo {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+  status: number;
+}
+
+interface DesktopPrinterBridge {
+  isDesktop: boolean;
+  getPrinters(): Promise<DesktopPrinterInfo[]>;
+  printHtml(options: {
+    html: string;
+    deviceName?: string;
+    silent?: boolean;
+    widthMm?: number;
+    heightMm?: number;
+  }): Promise<{ ok: boolean; error?: string }>;
+}
+
+interface Window {
+  desktopPrinter?: DesktopPrinterBridge;
+}

@@ -129,6 +129,12 @@ jobs:
           }
           $builderCmd += @("--config", "electron-builder.json", "-c.npmRebuild=false", "-c.nodeGypRebuild=false")
 
+          if (Test-Path "build\icon.ico") {
+            Write-Host "Ikon aplikasi ditemukan: build\icon.ico"
+          } else {
+            Write-Host "Catatan: build\icon.ico tidak ditemukan, memakai ikon default Electron."
+          }
+
           Write-Host "Menjalankan electron-builder dengan argumen: $($builderCmd -join ' ')"
 
           if (Test-Path "node_modules/electron-builder/cli.js") {
@@ -220,6 +226,7 @@ jobs:
             "components",
             "utils",
             "assets",
+            "build",
             "electron",
             "App.tsx",
             "index.tsx",

@@ -445,30 +445,69 @@
         .invoice-paper .border-slate-200 { border-color: #e2e8f0 !important; }
         .invoice-paper .border-slate-300 { border-color: #cbd5e1 !important; }
 
+        #test-print-area {
+            display: none;
+        }
+
         @media print {
-            html, body {
+            html, body, #root {
                 zoom: 1 !important;
+                width: auto !important;
+                height: auto !important;
+                min-height: 0 !important;
+                overflow: visible !important;
                 background: #ffffff !important;
                 color: #000000 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
             }
-            body * {
-                visibility: hidden;
-            }
-            #print-area, #print-area * {
-                visibility: visible;
-                font-family: 'Calibri', 'Candara', 'Segoe UI', 'Optima', 'Arial', sans-serif !important;
-            }
-            #print-area {
-                position: absolute;
-                left: 0;
-                top: 0;
-                width: 100%;
-                margin: 0;
-                padding: 0;
+            #root > div {
+                display: block !important;
+                min-height: 0 !important;
+                height: auto !important;
                 background: #ffffff !important;
             }
             .no-print {
                 display: none !important;
+            }
+            body:not(.printing-test) #print-area {
+                display: block !important;
+                visibility: visible !important;
+                position: static !important;
+                width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                overflow: visible !important;
+                background: #ffffff !important;
+            }
+            body:not(.printing-test) #print-area .invoice-paper {
+                overflow: visible !important;
+            }
+            body:not(.printing-test) #print-area * {
+                visibility: visible !important;
+                font-family: 'Calibri', 'Candara', 'Segoe UI', 'Optima', 'Arial', sans-serif !important;
+            }
+            body:not(.printing-test) #test-print-area {
+                display: none !important;
+            }
+            body.printing-test #root,
+            body.printing-test #print-area {
+                display: none !important;
+            }
+            body.printing-test #test-print-area {
+                display: block !important;
+                visibility: visible !important;
+                position: static !important;
+                width: 100% !important;
+                margin: 0 !important;
+                padding: 20mm !important;
+                background: #ffffff !important;
+                color: #000000 !important;
+            }
+            body.printing-test #test-print-area * {
+                visibility: visible !important;
             }
         }
         /* Custom Font for Print Preview on screen too */
@@ -476,17 +515,6 @@
             font-family: 'Calibri', 'Candara', 'Segoe UI', 'Optima', 'Arial', sans-serif;
         }
     </style>
-<script type="importmap">
-{
-  "imports": {
-    "react/": "https://esm.sh/react@^19.2.4/",
-    "react": "https://esm.sh/react@^19.2.4",
-    "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
-    "recharts": "https://esm.sh/recharts@^3.7.0"
-  }
-}
-</script>
-<link rel="stylesheet" href="/index.css">
 </head>
 <body class="bg-slate-50 text-slate-900">
     <div id="root"></div>
