@@ -21,7 +21,436 @@
         }
     </script>
     <style>
+        /* Smooth theme transitions */
+        body, aside, main {
+            transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+        }
+
+        /* Theme accent variables */
+        html[data-theme="classic"] {
+            --theme-bg: #f6f5f0;
+            --theme-sidebar-border: #e7e5dc;
+            --theme-accent: #059669;
+            --theme-accent-hover: #047857;
+            --theme-accent-soft: #d1fae5;
+            --theme-accent-softer: #ecfdf5;
+            --theme-accent-text: #047857;
+            --theme-accent-deep: #064e3b;
+            --theme-accent-border: #a7f3d0;
+            --theme-accent-ring: rgba(16, 185, 129, 0.25);
+        }
+
+        html[data-theme="professional"] {
+            --theme-bg: #f1f5f9;
+            --theme-sidebar-border: #1e293b;
+            --theme-accent: #1d4ed8;
+            --theme-accent-hover: #1e40af;
+            --theme-accent-soft: #e0e7ff;
+            --theme-accent-softer: #eff6ff;
+            --theme-accent-text: #1e40af;
+            --theme-accent-deep: #1e3a8a;
+            --theme-accent-border: #c7d2fe;
+            --theme-accent-ring: rgba(29, 78, 216, 0.22);
+        }
+
+        html[data-theme="ocean"] {
+            --theme-bg: #f0fdfa;
+            --theme-sidebar-border: #ccfbf1;
+            --theme-accent: #0d9488;
+            --theme-accent-hover: #0f766e;
+            --theme-accent-soft: #ccfbf1;
+            --theme-accent-softer: #f0fdfa;
+            --theme-accent-text: #0f766e;
+            --theme-accent-deep: #134e4a;
+            --theme-accent-border: #99f6e4;
+            --theme-accent-ring: rgba(13, 148, 136, 0.25);
+        }
+
+        html[data-theme="warm"] {
+            --theme-bg: #faf8f3;
+            --theme-sidebar-border: #eee4d0;
+            --theme-accent: #d97706;
+            --theme-accent-hover: #b45309;
+            --theme-accent-soft: #fef3c7;
+            --theme-accent-softer: #fffbeb;
+            --theme-accent-text: #b45309;
+            --theme-accent-deep: #78350f;
+            --theme-accent-border: #fde68a;
+            --theme-accent-ring: rgba(217, 119, 6, 0.25);
+        }
+
+        /* Shared rules for light custom themes (classic, professional, ocean, warm) */
+        html[data-theme="classic"] body,
+        html[data-theme="professional"] body,
+        html[data-theme="ocean"] body,
+        html[data-theme="warm"] body,
+        html[data-theme="classic"] #root > .min-h-screen,
+        html[data-theme="professional"] #root > .min-h-screen,
+        html[data-theme="ocean"] #root > .min-h-screen,
+        html[data-theme="warm"] #root > .min-h-screen {
+            background-color: var(--theme-bg) !important;
+        }
+
+        html[data-theme="classic"] aside,
+        html[data-theme="ocean"] aside,
+        html[data-theme="warm"] aside {
+            border-color: var(--theme-sidebar-border) !important;
+        }
+
+        html[data-theme="classic"] .bg-blue-600:not(.invoice-paper):not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .bg-blue-600:not(.invoice-paper):not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .bg-blue-600:not(.invoice-paper):not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .bg-blue-600:not(.invoice-paper):not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: var(--theme-accent) !important;
+        }
+
+        html[data-theme="classic"] .hover\:bg-blue-700:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .hover\:bg-blue-700:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .hover\:bg-blue-700:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .hover\:bg-blue-700:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .hover\:bg-blue-600:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .hover\:bg-blue-600:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .hover\:bg-blue-600:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .hover\:bg-blue-600:hover:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: var(--theme-accent-hover) !important;
+        }
+
+        html[data-theme="classic"] .bg-blue-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .bg-blue-50\/70:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .bg-blue-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .bg-blue-50\/70:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .bg-blue-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .bg-blue-50\/70:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .bg-blue-50:not(.invoice-paper *):not(.theme-swatch *):not(aside *),
+        html[data-theme="professional"] .bg-blue-50\/70:not(.invoice-paper *):not(.theme-swatch *):not(aside *) {
+            background-color: var(--theme-accent-softer) !important;
+        }
+
+        html[data-theme="classic"] .bg-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .bg-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .bg-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .bg-blue-100:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: var(--theme-accent-soft) !important;
+        }
+
+        html[data-theme="classic"] .text-blue-600:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .text-blue-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .text-blue-600:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .text-blue-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .text-blue-600:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .text-blue-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .text-blue-600:not(.invoice-paper *):not(.theme-swatch *):not(aside *),
+        html[data-theme="professional"] .text-blue-500:not(.invoice-paper *):not(.theme-swatch *):not(aside *) {
+            color: var(--theme-accent) !important;
+        }
+
+        html[data-theme="classic"] .text-blue-700:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .text-blue-700:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .text-blue-700:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .text-blue-700:not(.invoice-paper *):not(.theme-swatch *):not(aside *) {
+            color: var(--theme-accent-text) !important;
+        }
+
+        html[data-theme="classic"] .text-blue-900:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .text-blue-950:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .text-blue-900:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .text-blue-950:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .text-blue-900:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .text-blue-950:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .text-blue-900:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .text-blue-950:not(.invoice-paper *):not(.theme-swatch *) {
+            color: var(--theme-accent-deep) !important;
+        }
+
+        html[data-theme="classic"] .text-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .text-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .text-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .text-blue-100:not(.invoice-paper *):not(.theme-swatch *) {
+            color: rgba(255, 255, 255, 0.85) !important;
+        }
+
+        html[data-theme="classic"] .border-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .border-blue-200:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .border-blue-400:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .border-blue-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="classic"] .border-blue-600:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .border-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .border-blue-200:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .border-blue-400:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .border-blue-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="professional"] .border-blue-600:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .border-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .border-blue-200:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .border-blue-400:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .border-blue-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="ocean"] .border-blue-600:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .border-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .border-blue-200:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .border-blue-400:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .border-blue-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="warm"] .border-blue-600:not(.invoice-paper *):not(.theme-swatch *) {
+            border-color: var(--theme-accent-border) !important;
+        }
+
+        html[data-theme="classic"] .shadow-blue-100,
+        html[data-theme="professional"] .shadow-blue-100,
+        html[data-theme="ocean"] .shadow-blue-100,
+        html[data-theme="warm"] .shadow-blue-100 {
+            --tw-shadow-color: var(--theme-accent-ring) !important;
+        }
+
+        html[data-theme="classic"] .focus\:ring-blue-100:focus,
+        html[data-theme="classic"] .focus\:ring-blue-400:focus,
+        html[data-theme="classic"] .focus\:ring-blue-500:focus,
+        html[data-theme="professional"] .focus\:ring-blue-100:focus,
+        html[data-theme="professional"] .focus\:ring-blue-400:focus,
+        html[data-theme="professional"] .focus\:ring-blue-500:focus,
+        html[data-theme="ocean"] .focus\:ring-blue-100:focus,
+        html[data-theme="ocean"] .focus\:ring-blue-400:focus,
+        html[data-theme="ocean"] .focus\:ring-blue-500:focus,
+        html[data-theme="warm"] .focus\:ring-blue-100:focus,
+        html[data-theme="warm"] .focus\:ring-blue-400:focus,
+        html[data-theme="warm"] .focus\:ring-blue-500:focus {
+            --tw-ring-color: var(--theme-accent-ring) !important;
+        }
+
+        html[data-theme="classic"] .focus\:border-blue-400:focus,
+        html[data-theme="professional"] .focus\:border-blue-400:focus,
+        html[data-theme="ocean"] .focus\:border-blue-400:focus,
+        html[data-theme="warm"] .focus\:border-blue-400:focus {
+            border-color: var(--theme-accent) !important;
+        }
+
+        /* Professional theme: Executive dark navy sidebar */
+        html[data-theme="professional"] aside {
+            background-color: #0f172a !important;
+            border-color: #1e293b !important;
+            color: #f8fafc !important;
+        }
+        html[data-theme="professional"] aside .border-slate-100,
+        html[data-theme="professional"] aside .border-slate-200 {
+            border-color: #1e293b !important;
+        }
+        html[data-theme="professional"] aside p.text-lg {
+            color: #f8fafc !important;
+        }
+        html[data-theme="professional"] aside .text-blue-600 {
+            color: #93c5fd !important;
+        }
+        html[data-theme="professional"] aside nav button {
+            color: #94a3b8 !important;
+        }
+        html[data-theme="professional"] aside nav button:hover {
+            background-color: rgba(30, 41, 59, 0.75) !important;
+            color: #f1f5f9 !important;
+        }
+        html[data-theme="professional"] aside nav button.bg-blue-50 {
+            background-color: #1e293b !important;
+            color: #ffffff !important;
+            box-shadow: inset 3px 0 0 #3b82f6 !important;
+        }
+        html[data-theme="professional"] aside .bg-slate-50 {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+        }
+        html[data-theme="professional"] aside .bg-slate-50:hover {
+            background-color: #273549 !important;
+        }
+        html[data-theme="professional"] aside .bg-slate-100 {
+            background-color: #334155 !important;
+        }
+        html[data-theme="professional"] aside .bg-blue-50 {
+            background-color: rgba(59, 130, 246, 0.18) !important;
+        }
+        html[data-theme="professional"] aside .text-slate-800 {
+            color: #f1f5f9 !important;
+        }
+        html[data-theme="professional"] aside .text-slate-500 {
+            color: #94a3b8 !important;
+        }
+        html[data-theme="professional"] aside .bg-red-50 {
+            background-color: rgba(239, 68, 68, 0.18) !important;
+            color: #fca5a5 !important;
+        }
+        html[data-theme="professional"] aside .bg-red-50:hover {
+            background-color: rgba(239, 68, 68, 0.3) !important;
+        }
+
+        /* Mode Gelap (Dark Mode) */
+        html[data-theme="dark"] {
+            color-scheme: dark;
+        }
+        html[data-theme="dark"] body,
+        html[data-theme="dark"] #root > .min-h-screen {
+            background-color: #0b1120 !important;
+            color: #e2e8f0 !important;
+        }
+        html[data-theme="dark"] aside {
+            background-color: #0f172a !important;
+            border-color: #1e293b !important;
+            color: #f1f5f9 !important;
+        }
+        html[data-theme="dark"] aside nav button {
+            color: #94a3b8 !important;
+        }
+        html[data-theme="dark"] aside nav button:hover {
+            background-color: #1e293b !important;
+            color: #f8fafc !important;
+        }
+        html[data-theme="dark"] aside nav button.bg-blue-50 {
+            background-color: rgba(59, 130, 246, 0.18) !important;
+            color: #93c5fd !important;
+            box-shadow: inset 3px 0 0 #3b82f6 !important;
+        }
+        html[data-theme="dark"] .bg-white:not(.invoice-paper):not(.invoice-paper *):not(.theme-swatch *):not(.bg-blue-600 span):not(.bg-emerald-600 span):not(.bg-slate-200 span):not(button > span.rounded-full) {
+            background-color: #111827 !important;
+        }
+        html[data-theme="dark"] .bg-slate-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .bg-slate-50\/50:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: #1a2335 !important;
+        }
+        html[data-theme="dark"] .bg-slate-100:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: #1e293b !important;
+        }
+        html[data-theme="dark"] .bg-slate-200:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: #334155 !important;
+        }
+        html[data-theme="dark"] .hover\:bg-slate-50:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .hover\:bg-slate-100:hover:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .hover\:bg-slate-100\/80:hover:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: #1e293b !important;
+        }
+        html[data-theme="dark"] .hover\:bg-slate-200:hover:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: #334155 !important;
+        }
+        html[data-theme="dark"] .border-slate-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .border-slate-100:not(.invoice-paper *):not(.theme-swatch *) {
+            border-color: #1f2937 !important;
+        }
+        html[data-theme="dark"] .border-slate-200:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .border-slate-200\/60:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .border-slate-200\/80:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .border-slate-300:not(.invoice-paper *):not(.theme-swatch *) {
+            border-color: #334155 !important;
+        }
+        html[data-theme="dark"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+        html[data-theme="dark"] .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+            border-color: #1f2937 !important;
+        }
+        html[data-theme="dark"] .text-slate-900:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .text-slate-800:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #f1f5f9 !important;
+        }
+        html[data-theme="dark"] .text-slate-700:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .text-slate-600:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #cbd5e1 !important;
+        }
+        html[data-theme="dark"] .text-slate-500:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .text-slate-400:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #94a3b8 !important;
+        }
+        html[data-theme="dark"] .text-blue-600:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #60a5fa !important;
+        }
+        html[data-theme="dark"] .text-blue-700:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #93c5fd !important;
+        }
+        html[data-theme="dark"] .text-blue-900:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .text-blue-950:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #dbeafe !important;
+        }
+        html[data-theme="dark"] .text-emerald-900:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .text-emerald-950:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #d1fae5 !important;
+        }
+        html[data-theme="dark"] .text-emerald-700:not(.invoice-paper *):not(.theme-swatch *) {
+            color: #6ee7b7 !important;
+        }
+        html[data-theme="dark"] .bg-blue-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .bg-blue-50\/70:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: rgba(59, 130, 246, 0.16) !important;
+        }
+        html[data-theme="dark"] .bg-blue-100:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: rgba(59, 130, 246, 0.25) !important;
+        }
+        html[data-theme="dark"] .bg-emerald-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .bg-emerald-50\/70:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .bg-emerald-100:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: rgba(16, 185, 129, 0.16) !important;
+        }
+        html[data-theme="dark"] .bg-red-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .bg-red-100:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: rgba(239, 68, 68, 0.18) !important;
+        }
+        html[data-theme="dark"] .bg-amber-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .bg-amber-100:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: rgba(245, 158, 11, 0.18) !important;
+        }
+        html[data-theme="dark"] .bg-indigo-50:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .bg-purple-50:not(.invoice-paper *):not(.theme-swatch *) {
+            background-color: rgba(99, 102, 241, 0.18) !important;
+        }
+        html[data-theme="dark"] .border-blue-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .border-blue-200:not(.invoice-paper *):not(.theme-swatch *) {
+            border-color: rgba(59, 130, 246, 0.35) !important;
+        }
+        html[data-theme="dark"] .border-blue-600:not(.invoice-paper *):not(.theme-swatch *) {
+            border-color: #3b82f6 !important;
+        }
+        html[data-theme="dark"] .border-emerald-100:not(.invoice-paper *):not(.theme-swatch *),
+        html[data-theme="dark"] .border-emerald-200:not(.invoice-paper *):not(.theme-swatch *) {
+            border-color: rgba(16, 185, 129, 0.35) !important;
+        }
+        html[data-theme="dark"] .shadow-blue-100,
+        html[data-theme="dark"] .shadow-slate-200 {
+            --tw-shadow-color: rgba(0, 0, 0, 0.45) !important;
+        }
+        html[data-theme="dark"] input:not(.invoice-paper *):not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+        html[data-theme="dark"] select:not(.invoice-paper *),
+        html[data-theme="dark"] textarea:not(.invoice-paper *) {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+            color: #f1f5f9 !important;
+        }
+        html[data-theme="dark"] input::placeholder,
+        html[data-theme="dark"] textarea::placeholder {
+            color: #64748b !important;
+        }
+        html[data-theme="dark"] .focus\:bg-white:focus:not(.invoice-paper *) {
+            background-color: #0f172a !important;
+        }
+        html[data-theme="dark"] .bg-slate-800 {
+            background-color: #334155 !important;
+        }
+        html[data-theme="dark"] .hover\:bg-black:hover {
+            background-color: #475569 !important;
+        }
+        /* Keep Invoice Paper 100% pure white & dark ink in ALL themes */
+        .invoice-paper {
+            background-color: #ffffff !important;
+            color: #000000 !important;
+        }
+        .invoice-paper .bg-slate-50\/50,
+        .invoice-paper .bg-slate-50 {
+            background-color: #f8fafc !important;
+        }
+        .invoice-paper .text-slate-900 { color: #0f172a !important; }
+        .invoice-paper .text-slate-800 { color: #1e293b !important; }
+        .invoice-paper .text-slate-700 { color: #334155 !important; }
+        .invoice-paper .text-slate-600 { color: #475569 !important; }
+        .invoice-paper .text-slate-500 { color: #64748b !important; }
+        .invoice-paper .text-slate-400 { color: #94a3b8 !important; }
+        .invoice-paper .text-slate-300 { color: #cbd5e1 !important; }
+        .invoice-paper .border-slate-900 { border-color: #0f172a !important; }
+        .invoice-paper .border-slate-200 { border-color: #e2e8f0 !important; }
+        .invoice-paper .border-slate-300 { border-color: #cbd5e1 !important; }
+
         @media print {
+            html, body {
+                zoom: 1 !important;
+                background: #ffffff !important;
+                color: #000000 !important;
+            }
             body * {
                 visibility: hidden;
             }
@@ -36,6 +465,7 @@
                 width: 100%;
                 margin: 0;
                 padding: 0;
+                background: #ffffff !important;
             }
             .no-print {
                 display: none !important;

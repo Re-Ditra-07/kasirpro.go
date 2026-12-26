@@ -4,12 +4,13 @@ import { Transaction, StoreSettings, PaperSize, InvoiceType } from '../types';
 import PrintInvoice from './PrintInvoice';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { Save, Search, Loader2, FileText, Printer } from 'lucide-react';
+import { Save, Loader2, FileText, Printer, Globe, ZoomIn, ZoomOut, Maximize2, Image as ImageIcon, AlertCircle } from 'lucide-react';
+import { formatPrinterError, getActivePrinterLabel, printTransactionDirect } from '../utils/printer';
 
 interface InvoicePreviewModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (mode?: 'print' | 'pdf') => void;
+  onConfirm: (mode?: 'print' | 'pdf' | 'jpg' | 'direct') => void;
   transaction: Transaction;
   settings: StoreSettings;
   setSettings: React.Dispatch<React.SetStateAction<StoreSettings>>;
@@ -28,30 +29,53 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
   const [customWidth, setCustomWidth] = useState(settings.savedCustomSize?.width || 100);
   const [customHeight, setCustomHeight] = useState(settings.savedCustomSize?.height || 150);
   const [scale, setScale] = useState(1);
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
+  const [isAutoFit, setIsAutoFit] = useState<boolean>(true);
+  const [autoScale, setAutoScale] = useState<number>(1);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [isGeneratingJPG, setIsGeneratingJPG] = useState(false);
+  const [isDirectPrinting, setIsDirectPrinting] = useState(false);
+  const [printError, setPrintError] = useState<string | null>(null);
+  const isExporting = isGeneratingPDF || isGeneratingJPG || isDirectPrinting;
   
   const containerRef = useRef<HTMLDivElement>(null);
   const printAreaRef = useRef<HTMLDivElement>(null);
   const pdfAreaRef = useRef<HTMLDivElement>(null);
 
+  const captureInvoiceCanvas = async () => {
+    if (!pdfAreaRef.current) return null;
+    const element = pdfAreaRef.current;
+    return await html2canvas(element, {
+      scale: 4, // lebih tajam
+      useCORS: true,
+      allowTaint: false,
+      backgroundColor: '#ffffff',
+      scrollX: 0,
+      scrollY: 0,
+      windowWidth: element.scrollWidth,
+      windowHeight: element.scrollHeight,
+      imageTimeout: 0,
+      logging: false,
+    });
+  };
+
+  const getInvoiceFilenameBase = () => {
+    const formattedDate = new Date(transaction.date)
+      .toISOString()
+      .slice(0, 10)
+      .replace(/-/g, '');
+    const safeName = transaction.customerName
+      ? transaction.customerName.replace(/[^a-zA-Z0-9]/g, '_')
+      : 'Pelanggan';
+    return `Nota_${safeName}_${formattedDate}_${transaction.id.substring(0, 6)}`;
+  };
+
   const handleDownloadPDF = async () => {
     if (!pdfAreaRef.current) return;
     setIsGeneratingPDF(true);
     try {
-      const element = pdfAreaRef.current;
-      
-      const canvas = await html2canvas(element, {
-        scale: 4, // lebih tajam
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: "#ffffff",
-        scrollX: 0,
-        scrollY: 0,
-        windowWidth: element.scrollWidth,
-        windowHeight: element.scrollHeight,
-        imageTimeout: 0,
-        logging: false,
-      });
+      const canvas = await captureInvoiceCanvas();
+      if (!canvas) return;
 
       const imgData = canvas.toDataURL('image/png');
       
@@ -99,11 +123,7 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
       
       pdf.addImage(imgData, 'PNG', 0, 0, widthMm, imgHeightMm);
       
-      const formattedDate = new Date(transaction.date)
-        .toISOString()
-        .slice(0, 10)
-        .replace(/-/g, '');
-      const filename = `Nota_${transaction.customerName ? transaction.customerName.replace(/[^a-zA-Z0-9]/g, '_') : 'Pelanggan'}_${formattedDate}_${transaction.id.substring(0, 6)}.pdf`;
+      const filename = `${getInvoiceFilenameBase()}.pdf`;
       
       pdf.save(filename);
       onConfirm('pdf');
@@ -115,13 +135,81 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
     }
   };
 
+  const handleDownloadJPG = async () => {
+    if (!pdfAreaRef.current) return;
+    setIsGeneratingJPG(true);
+    try {
+      const canvas = await captureInvoiceCanvas();
+      if (!canvas) return;
+
+      const jpgData = canvas.toDataURL('image/jpeg', 0.95);
+      const filename = `${getInvoiceFilenameBase()}.jpg`;
+
+      const link = document.createElement('a');
+      link.href = jpgData;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      onConfirm('jpg');
+    } catch (error) {
+      console.error('Gagal membuat JPG:', error);
+      alert('Gagal membuat JPG. Silakan coba lagi.');
+    } finally {
+      setIsGeneratingJPG(false);
+    }
+  };
+
+  const handlePrintAction = async () => {
+    setPrintError(null);
+    if (paperSize === 'Custom') {
+      setSettings(prev => ({
+        ...prev,
+        savedCustomSize: { width: customWidth, height: customHeight }
+      }));
+    }
+
+    const cfg = settings.printerConfig;
+    const useDirect = cfg && cfg.mode !== 'browser' && cfg.autoPrintDirect !== false;
+
+    if (!useDirect) {
+      onConfirm('print');
+      return;
+    }
+
+    setIsDirectPrinting(true);
+    try {
+      await printTransactionDirect(
+        transaction,
+        settings,
+        paperSize,
+        effectiveInvoiceType,
+        async () => {
+          const canvas = await captureInvoiceCanvas();
+          return canvas ? canvas.toDataURL('image/png') : null;
+        },
+        customWidth,
+        customHeight
+      );
+      onConfirm('direct');
+    } catch (err) {
+      setPrintError(formatPrinterError(err, cfg.mode));
+    } finally {
+      setIsDirectPrinting(false);
+    }
+  };
+
   useEffect(() => {
     const handleResize = () => {
       if (containerRef.current) {
-        const containerWidth = containerRef.current.offsetWidth - 32; // padding offset
+        const offsetWidth = containerRef.current.offsetWidth;
+        if (!offsetWidth || offsetWidth <= 100) return;
+
+        const containerWidth = offsetWidth - 48; // padding offset
         
         // Konversi mm ke pixel (asumsi standar 96 DPI: 1mm = 3.78px)
-        let paperWidthPx = 0;
+        let paperWidthPx = 794;
         switch(paperSize) {
           case 'A4': paperWidthPx = 210 * 3.78; break;
           case 'A5': paperWidthPx = 148 * 3.78; break;
@@ -130,20 +218,49 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
           case 'Custom': paperWidthPx = customWidth * 3.78; break;
         }
 
-        if (containerWidth < paperWidthPx) {
-          setScale(containerWidth / paperWidthPx);
-        } else {
-          setScale(1);
+        const calculated = containerWidth < paperWidthPx 
+          ? Math.max(0.35, Math.min(1, containerWidth / paperWidthPx)) 
+          : 1;
+        setAutoScale(calculated);
+        if (isAutoFit) {
+          setScale(calculated);
+          setZoomPercent(Math.round(calculated * 100));
         }
       }
     };
 
     if (isOpen) {
+      setPrintError(null);
       handleResize();
+      const timer = setTimeout(handleResize, 120);
       window.addEventListener('resize', handleResize);
+      return () => {
+        clearTimeout(timer);
+        window.removeEventListener('resize', handleResize);
+      };
     }
-    return () => window.removeEventListener('resize', handleResize);
-  }, [isOpen, paperSize, customWidth]);
+  }, [isOpen, paperSize, customWidth, isAutoFit]);
+
+  const handleZoomChange = (newZoom: number) => {
+    const clamped = Math.max(35, Math.min(220, Math.round(newZoom)));
+    setIsAutoFit(false);
+    setZoomPercent(clamped);
+    setScale(clamped / 100);
+  };
+
+  const handleZoomIn = () => {
+    handleZoomChange(zoomPercent + 15);
+  };
+
+  const handleZoomOut = () => {
+    handleZoomChange(zoomPercent - 15);
+  };
+
+  const handleResetAutoFit = () => {
+    setIsAutoFit(true);
+    setScale(autoScale);
+    setZoomPercent(Math.round(autoScale * 100));
+  };
 
   if (!isOpen) return null;
 
@@ -160,48 +277,85 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
       <div className="bg-slate-100 w-full max-w-6xl max-h-[98vh] sm:max-h-[95vh] rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-200">
         
         {/* Header Responsif */}
-        <header className="px-4 py-3 sm:px-6 sm:py-4 bg-white border-b border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-3">
+        <header className="px-3 py-2.5 sm:px-6 sm:py-3.5 bg-white border-b border-slate-200 flex flex-wrap justify-between items-center gap-2 sm:gap-3">
           <div className="text-center sm:text-left">
-            <h3 className="text-base sm:text-lg font-bold text-slate-800 leading-tight">{t.preview_note}</h3>
+            <h3 className="text-sm sm:text-base font-bold text-slate-800 leading-tight">{t.preview_note}</h3>
             <p className="hidden sm:block text-[10px] text-slate-500">{t.preview_desc}</p>
           </div>
           
-          {settings.enableDelivery !== false && (
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-0.5 sm:gap-1 overflow-x-auto max-w-full">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* Tipe Nota */}
+            {settings.enableDelivery !== false && (
+              <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-0.5 sm:gap-1">
+                {[
+                  { id: 'main', label: t.main_invoice },
+                  { id: 'delivery', label: t.delivery_note }
+                ].map((type) => (
+                  <button 
+                    key={type.id}
+                    onClick={() => onInvoiceTypeChange(type.id as InvoiceType)}
+                    className={`px-2.5 py-1 sm:px-3 sm:py-1.5 text-[9px] sm:text-[10px] font-black rounded-lg transition-all whitespace-nowrap ${invoiceType === type.id ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+                  >
+                    {type.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Pilihan Ukuran Kertas */}
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-0.5 sm:gap-1">
               {[
-                { id: 'main', label: t.main_invoice },
-                { id: 'delivery', label: t.delivery_note }
-              ].map((type) => (
+                { id: 'A4', label: 'A4' },
+                { id: 'A5', label: 'A5' },
+                { id: 'Thermal', label: '80mm' },
+                { id: 'Thermal50', label: '50mm' },
+                { id: 'Custom', label: 'Custom' }
+              ].map((s) => (
                 <button 
-                  key={type.id}
-                  onClick={() => onInvoiceTypeChange(type.id as InvoiceType)}
-                  className={`px-3 py-1.5 text-[10px] font-black rounded-lg transition-all whitespace-nowrap ${invoiceType === type.id ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+                  key={s.id}
+                  onClick={() => onPaperSizeChange(s.id as PaperSize)}
+                  className={`px-2 py-1 sm:px-2.5 sm:py-1.5 text-[9px] sm:text-[10px] font-black rounded-lg transition-all whitespace-nowrap ${paperSize === s.id ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500 hover:text-slate-700'}`}
                 >
-                  {type.label}
+                  {s.label}
                 </button>
               ))}
             </div>
-          )}
 
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-0.5 sm:gap-1 overflow-x-auto max-w-full">
-            {[
-              { id: 'A4', label: 'A4' },
-              { id: 'A5', label: 'A5' },
-              { id: 'Thermal', label: '80mm' },
-              { id: 'Thermal50', label: '50mm' },
-              { id: 'Custom', label: 'Custom' }
-            ].map((s) => (
-              <button 
-                key={s.id}
-                onClick={() => onPaperSizeChange(s.id as PaperSize)}
-                className={`px-2 py-1 sm:px-3 sm:py-1.5 text-[9px] sm:text-[10px] font-black rounded-lg transition-all whitespace-nowrap ${paperSize === s.id ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500 hover:text-slate-700'}`}
+            {/* Bahasa Nota Switch ID / EN */}
+            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+              <Globe className="w-3.5 h-3.5 text-blue-600 ml-1 shrink-0" />
+              <button
+                type="button"
+                onClick={() => {
+                  const currentLang = settings.invoiceLanguage || 'id';
+                  const nextLang = currentLang === 'id' ? 'en' : 'id';
+                  setSettings(prev => ({ ...prev, invoiceLanguage: nextLang }));
+                }}
+                className={`relative w-14 h-6 rounded-full p-0.5 transition-colors duration-200 focus:outline-none cursor-pointer flex items-center border select-none ${
+                  (settings.invoiceLanguage || 'id') === 'en'
+                    ? 'bg-blue-600 border-blue-600'
+                    : 'bg-slate-200 border-slate-300'
+                }`}
+                title={`Bahasa Nota: ${(settings.invoiceLanguage || 'id') === 'en' ? 'English (EN)' : 'Indonesia (ID)'}. Klik untuk beralih.`}
               >
-                {s.label}
+                <div className="w-full flex justify-between items-center px-1.5 text-[8px] font-black pointer-events-none">
+                  <span className={(settings.invoiceLanguage || 'id') === 'id' ? 'opacity-0' : 'text-blue-100'}>ID</span>
+                  <span className={(settings.invoiceLanguage || 'id') === 'en' ? 'opacity-0' : 'text-slate-400'}>EN</span>
+                </div>
+                <span
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-md flex items-center justify-center text-[9px] font-black transition-transform duration-200 ease-out ${
+                    (settings.invoiceLanguage || 'id') === 'en'
+                      ? 'translate-x-[30px] text-blue-600'
+                      : 'translate-x-0 text-slate-800'
+                  }`}
+                >
+                  {(settings.invoiceLanguage || 'id') === 'en' ? 'EN' : 'ID'}
+                </span>
               </button>
-            ))}
-          </div>
+            </div>
 
-          <button onClick={onClose} className="absolute top-3 right-4 sm:static w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400">✕</button>
+            <button onClick={onClose} className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors">✕</button>
+          </div>
         </header>
 
         <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
@@ -238,14 +392,14 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
             </div>
           )}
 
-          {/* Preview Area dengan Logic Auto-Scale */}
-          <div ref={containerRef} className="flex-1 overflow-auto p-2 sm:p-6 md:p-12 flex justify-center bg-slate-300/30">
+          {/* Preview Area dengan Logic Auto-Scale & Zoom Kontrol */}
+          <div ref={containerRef} className="relative flex-1 overflow-auto p-4 sm:p-8 md:p-12 flex justify-center items-start bg-slate-300/30">
             <div 
-              className="origin-top transition-transform duration-300 ease-out shadow-2xl"
+              className="origin-top transition-all duration-150 ease-out shadow-2xl my-auto"
               style={{ 
-                transform: `scale(${scale})`,
+                zoom: scale,
                 width: 'fit-content',
-                height: 'fit-content'
+                height: 'fit-content',
               }}
             >
               <div ref={printAreaRef}>
@@ -257,31 +411,122 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
 
         {/* Footer Responsif */}
         <footer className="px-4 py-3 sm:px-8 sm:py-4 bg-white border-t border-slate-200 flex flex-col gap-4">
-          <div className="flex justify-between items-center">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap justify-between items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status:</span>
               <span className={`px-2 py-0.5 rounded text-[10px] font-black ${transaction.status === 'Completed' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
                 {transaction.status === 'Completed' ? t.settle : t.pending}
               </span>
-            </div>
-            {scale < 1 && (
-              <span className="text-[9px] font-bold text-blue-500 bg-blue-50 px-2 py-0.5 rounded-full flex items-center gap-1">
-                <Search className="w-3 h-3" /> Auto-scaled to {Math.round(scale * 100)}%
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                <Printer className="w-3 h-3 text-blue-600 shrink-0" />
+                {getActivePrinterLabel(settings.printerConfig)}
               </span>
-            )}
+            </div>
+
+            {/* Pindahan Kotak Merah ke Posisi Kotak Biru: Kontrol Ukuran Tampilan (Zoom & Scale) */}
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-1 overflow-x-auto max-w-full">
+              <span className="text-[9px] sm:text-[10px] font-black uppercase text-slate-500 pl-1.5 pr-0.5 hidden sm:inline whitespace-nowrap">
+                {t.display_size || 'Ukuran Tampilan'}:
+              </span>
+              <button
+                type="button"
+                onClick={handleZoomOut}
+                className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-white shadow-2xs hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 shrink-0"
+                title={`${t.zoom_out || 'Perkecil'} (-)`}
+                disabled={zoomPercent <= 35}
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              
+              {/* Presets Ukuran */}
+              <div className="flex items-center gap-0.5">
+                {[50, 75, 100, 125, 150].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleZoomChange(preset)}
+                    className={`px-1.5 sm:px-2 py-1 text-[9px] sm:text-[10px] font-black rounded-md transition-all whitespace-nowrap ${
+                      !isAutoFit && Math.abs(zoomPercent - preset) < 5
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'bg-white text-slate-600 hover:text-slate-900 shadow-2xs'
+                    }`}
+                  >
+                    {preset}%
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleZoomIn}
+                className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-white shadow-2xs hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 shrink-0"
+                title={`${t.zoom_in || 'Perbesar'} (+)`}
+                disabled={zoomPercent >= 240}
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetAutoFit}
+                className={`px-2 sm:px-2.5 py-1 text-[9px] sm:text-[10px] font-black rounded-lg transition-all flex items-center gap-1 shrink-0 ${
+                  isAutoFit 
+                    ? 'bg-blue-600 text-white shadow-2xs' 
+                    : 'bg-white text-slate-600 hover:text-slate-900 shadow-2xs'
+                }`}
+                title="Sesuaikan Pas dengan Layar"
+              >
+                <Maximize2 className="w-3 h-3" />
+                <span className="whitespace-nowrap">{t.fit_screen || 'Pas Layar'}</span>
+              </button>
+            </div>
           </div>
           
-          <div className="flex grid grid-cols-2 sm:flex sm:flex-row gap-2 sm:gap-3">
+          {printError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] text-red-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{printError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPrintError(null);
+                  onConfirm('print');
+                }}
+                className="px-3 py-1.5 bg-white border border-red-200 hover:bg-red-100 text-red-700 font-bold rounded-lg text-[10px] whitespace-nowrap shrink-0"
+              >
+                Cetak via Dialog Browser
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 sm:flex sm:flex-row gap-2 sm:gap-3">
             <button 
               onClick={onClose}
-              disabled={isGeneratingPDF}
+              disabled={isExporting}
               className="px-4 py-3 font-bold text-slate-600 hover:bg-slate-50 rounded-xl transition-colors text-xs sm:text-sm border border-transparent disabled:opacity-50"
             >
               {t.cancel}
             </button>
             <button 
+              onClick={handleDownloadJPG}
+              disabled={isExporting}
+              className="bg-emerald-600 text-white px-4 py-3 rounded-xl font-bold hover:bg-emerald-700 transition-all flex items-center justify-center gap-2 text-xs sm:text-sm disabled:opacity-50"
+            >
+              {isGeneratingJPG ? (
+                <>
+                  <Loader2 className="animate-spin w-4 h-4 mr-1" /> {t.loading || 'Mengekspor...'}
+                </>
+              ) : (
+                <>
+                  <ImageIcon className="w-4 h-4" /> JPG
+                </>
+              )}
+            </button>
+            <button 
               onClick={handleDownloadPDF}
-              disabled={isGeneratingPDF}
+              disabled={isExporting}
               className="bg-slate-800 text-white px-4 py-3 rounded-xl font-bold hover:bg-black transition-all flex items-center justify-center gap-2 text-xs sm:text-sm disabled:opacity-50"
             >
               {isGeneratingPDF ? (
@@ -295,19 +540,19 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
               )}
             </button>
             <button 
-              onClick={() => {
-                if (paperSize === 'Custom') {
-                  setSettings(prev => ({
-                    ...prev,
-                    savedCustomSize: { width: customWidth, height: customHeight }
-                  }));
-                }
-                onConfirm('print');
-              }}
-              disabled={isGeneratingPDF}
-              className="col-span-2 sm:col-auto bg-blue-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 flex items-center justify-center gap-2 text-xs sm:text-sm active:scale-95 disabled:opacity-50"
+              onClick={handlePrintAction}
+              disabled={isExporting}
+              className="col-span-3 sm:col-auto bg-blue-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 flex items-center justify-center gap-2 text-xs sm:text-sm active:scale-95 disabled:opacity-50"
             >
-              <Printer className="w-4 h-4" /> {t.print}
+              {isDirectPrinting ? (
+                <>
+                  <Loader2 className="animate-spin w-4 h-4" /> Mencetak...
+                </>
+              ) : (
+                <>
+                  <Printer className="w-4 h-4" /> {t.print}
+                </>
+              )}
             </button>
           </div>
         </footer>

@@ -13,8 +13,14 @@ import {
   Inbox,
   UploadCloud,
   RotateCcw,
-  Trash2
+  Trash2,
+  Percent,
+  Monitor,
+  ShieldCheck,
+  Check
 } from 'lucide-react';
+import { APP_THEMES } from '../utils/themes';
+import PrinterSettingsSection from './PrinterSettingsSection';
 
 interface SettingsProps {
   settings: StoreSettings;
@@ -350,6 +356,183 @@ const Settings: React.FC<SettingsProps> = ({
               />
             </button>
           </div>
+
+          {/* Fitur Pajak (PPN / Tax) */}
+          <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100 space-y-3">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <Percent className="w-3.5 h-3.5 text-blue-600" />
+                  <h4 className="text-xs font-bold text-slate-800">{t.enable_tax || 'Aktifkan Fitur Pajak (PPN)'}</h4>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-normal max-w-xl">
+                  {t.tax_desc || 'Jika diaktifkan, kasir akan otomatis menghitung pajak berdasarkan persentase yang ditentukan dan menampilkannya pada nota belanja.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettings(prev => ({ ...prev, enableTax: !prev.enableTax }))}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  settings.enableTax ? 'bg-blue-600' : 'bg-slate-200'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                    settings.enableTax ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {settings.enableTax && (
+              <div className="pt-3 border-t border-slate-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in duration-200">
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase tracking-wider">
+                    {t.tax_rate || 'Persentase Pajak (%)'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="relative w-32">
+                      <input 
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        value={settings.taxRate ?? 12}
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.min(100, parseFloat(e.target.value) || 0));
+                          setSettings(prev => ({ ...prev, taxRate: val }));
+                        }}
+                        className="w-full px-3 py-1.5 pr-7 bg-white rounded-lg border border-slate-200 outline-none focus:ring-2 focus:ring-blue-100 font-bold text-slate-900 text-xs shadow-2xs"
+                      />
+                      <span className="absolute right-2.5 top-1.5 text-xs font-bold text-slate-400">%</span>
+                    </div>
+
+                    <div className="flex gap-1">
+                      {[10, 11, 12, 15].map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => setSettings(prev => ({ ...prev, taxRate: rate }))}
+                          className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all ${
+                            (settings.taxRate ?? 12) === rate
+                              ? 'bg-blue-600 text-white shadow-2xs'
+                              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {rate}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-blue-50/70 border border-blue-100 rounded-xl px-3 py-2 text-[10px] text-blue-900 leading-relaxed max-w-sm">
+                  <p className="font-bold text-blue-950 mb-0.5">Rumus Simulasi:</p>
+                  <p>
+                    Contoh: Belanja <strong>Rp 200.000</strong> × <strong>{(settings.taxRate ?? 12)}%</strong> = Pajak <strong>Rp {new Intl.NumberFormat('id-ID').format(200000 * ((settings.taxRate ?? 12) / 100))}</strong>.
+                    Total Pembayaran = <strong>Rp {new Intl.NumberFormat('id-ID').format(200000 + (200000 * ((settings.taxRate ?? 12) / 100)))}</strong>.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Fitur Garansi Nota */}
+          <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100 space-y-3">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <h4 className="text-xs font-bold text-slate-800">{t.enable_warranty || 'Fitur Garansi Nota'}</h4>
+                  <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                    settings.enableWarranty ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
+                  }`}>
+                    {settings.enableWarranty ? (settings.language === 'en' ? 'ON' : 'HIDUP') : (settings.language === 'en' ? 'OFF' : 'MATI')}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-normal max-w-xl">
+                  {settings.language === 'en'
+                    ? 'Turn the warranty feature ON or OFF for invoices. When turned ON, the warranty duration controls will appear in the cashier and on the invoice.'
+                    : 'Pengaturan mati / hidup fitur garansi pada nota. Saat dihidupkan, menu waktu & tanggal garansi akan muncul di kasir dan tercantum pada nota.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextVal = !settings.enableWarranty;
+                  setSettings(prev => ({ ...prev, enableWarranty: nextVal }));
+                  onAddActivityLog(
+                    'Ubah Pengaturan Garansi',
+                    `Administrator ${nextVal ? 'menghidupkan' : 'mematikan'} fitur garansi nota.`,
+                    'system'
+                  );
+                }}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  settings.enableWarranty ? 'bg-emerald-600' : 'bg-slate-200'
+                }`}
+                title={`Status Garansi: ${settings.enableWarranty ? 'Hidup (ON)' : 'Mati (OFF)'}. Klik untuk mengubah.`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                    settings.enableWarranty ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {settings.enableWarranty && (
+              <div className="pt-3 border-t border-slate-200/60 flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-200">
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase tracking-wider">
+                    {t.warranty_duration || 'Durasi Bawaan'}:
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input 
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={settings.defaultWarrantyDuration ?? 0}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10);
+                        const val = isNaN(raw) ? 0 : Math.max(0, raw);
+                        setSettings(prev => ({ ...prev, defaultWarrantyDuration: val }));
+                      }}
+                      className="w-20 px-3 py-1.5 bg-white rounded-lg border border-slate-200 outline-none focus:ring-2 focus:ring-emerald-100 font-bold text-slate-900 text-xs shadow-2xs text-center"
+                    />
+
+                    <select
+                      value={settings.defaultWarrantyUnit ?? 'day'}
+                      onChange={(e) => {
+                        const val = e.target.value as 'day' | 'week' | 'month' | 'year';
+                        setSettings(prev => ({ ...prev, defaultWarrantyUnit: val }));
+                      }}
+                      className="px-3 py-1.5 bg-white rounded-lg border border-slate-200 outline-none focus:ring-2 focus:ring-emerald-100 font-bold text-slate-800 text-xs shadow-2xs"
+                    >
+                      <option value="day">{t.warranty_day || 'Hari'}</option>
+                      <option value="week">{t.warranty_week || 'Minggu'}</option>
+                      <option value="month">{t.warranty_month || 'Bulan'}</option>
+                      <option value="year">{t.warranty_year || 'Tahun'}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl px-3 py-2 text-[10px] text-emerald-900 leading-relaxed max-w-sm">
+                  <p className="font-bold text-emerald-950 mb-0.5">Keterangan:</p>
+                  <p>
+                    {(settings.defaultWarrantyDuration ?? 0) === 0 ? (
+                      <>
+                        Transaksi baru di kasir akan dimulai dengan <strong>0 Hari (Tanpa Garansi)</strong>. Garansi hanya akan dicetak pada nota apabila waktu garansi diatur lebih dari 0.
+                      </>
+                    ) : (
+                      <>
+                        Transaksi baru di kasir akan langsung terisi garansi <strong>{settings.defaultWarrantyDuration} {settings.defaultWarrantyUnit === 'day' ? 'Hari' : settings.defaultWarrantyUnit === 'week' ? 'Minggu' : settings.defaultWarrantyUnit === 'year' ? 'Tahun' : 'Bulan'}</strong> dan tanggal berlaku s/d dihitung otomatis.
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
         </section>
 
         {/* Seksi 4: Regional & Satuan */}
@@ -389,6 +572,154 @@ const Settings: React.FC<SettingsProps> = ({
               <button onClick={addUnit} className="bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-bold hover:bg-black transition-all active:scale-95 shadow-lg shadow-slate-200">
                 Tambah
               </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Seksi Koneksi & Driver Printer */}
+        <PrinterSettingsSection
+          settings={settings}
+          setSettings={setSettings}
+          onAddActivityLog={onAddActivityLog}
+        />
+
+        {/* Seksi 5: Tema Aplikasi */}
+        <section className="border-t pt-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+                <Palette className="w-4 h-4 text-blue-600 shrink-0" /> Tema Aplikasi
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Pilih gaya tampilan sesuai suasana usaha Anda. Perubahan langsung diterapkan. Nota cetak, PDF, dan JPG tetap putih bersih.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {APP_THEMES.map((theme) => {
+              const isActive = (settings.appTheme || 'default') === theme.id;
+              const s = theme.swatches;
+              return (
+                <button
+                  key={theme.id}
+                  type="button"
+                  onClick={() => {
+                    setSettings(prev => ({ ...prev, appTheme: theme.id }));
+                    onAddActivityLog(
+                      'Ubah Tema Aplikasi',
+                      `Administrator mengubah tema tampilan menjadi "${theme.name}" (${theme.badge}).`,
+                      'system'
+                    );
+                  }}
+                  className={`group text-left rounded-2xl p-3 border-2 transition-all active:scale-[0.98] ${
+                    isActive
+                      ? 'border-blue-600 bg-blue-50/70 shadow-sm'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  {/* Mini UI Preview Swatch (isolated from active theme overrides) */}
+                  <div
+                    className="theme-swatch rounded-xl overflow-hidden border h-20 flex mb-2.5"
+                    style={{ backgroundColor: s.bg, borderColor: s.cardBorder }}
+                  >
+                    {/* Mini Sidebar */}
+                    <div
+                      className="w-10 shrink-0 border-r p-1.5 flex flex-col gap-1"
+                      style={{ backgroundColor: s.sidebar, borderColor: s.sidebarBorder }}
+                    >
+                      <div className="w-4 h-4 rounded-full mb-1" style={{ backgroundColor: s.primary }} />
+                      <div className="h-2 rounded" style={{ backgroundColor: s.sidebarActive }} />
+                      <div className="h-1.5 rounded w-4/5 opacity-60" style={{ backgroundColor: s.sidebarText }} />
+                      <div className="h-1.5 rounded w-3/5 opacity-40" style={{ backgroundColor: s.sidebarText }} />
+                    </div>
+                    {/* Mini Canvas */}
+                    <div className="flex-1 p-2 flex flex-col justify-between">
+                      <div className="flex items-center justify-between">
+                        <div className="h-2 w-14 rounded" style={{ backgroundColor: s.textMain, opacity: 0.75 }} />
+                        <div className="h-2.5 w-8 rounded-md" style={{ backgroundColor: s.primary }} />
+                      </div>
+                      <div
+                        className="rounded-lg border p-1.5 flex items-center justify-between"
+                        style={{ backgroundColor: s.card, borderColor: s.cardBorder }}
+                      >
+                        <div className="space-y-1 flex-1 pr-2">
+                          <div className="h-1.5 w-full rounded" style={{ backgroundColor: s.textMain, opacity: 0.25 }} />
+                          <div className="h-1.5 w-2/3 rounded" style={{ backgroundColor: s.textMuted, opacity: 0.45 }} />
+                        </div>
+                        <div className="w-6 h-4 rounded" style={{ backgroundColor: s.primarySoft }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Label & Status */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-black text-slate-800">{theme.name}</span>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 uppercase tracking-wide">
+                          {theme.badge}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-1 leading-snug">{theme.subtitle}</p>
+                    </div>
+                    {isActive && (
+                      <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Seksi 6: Ukuran Tampilan & Zoom Antarmuka */}
+        <section className="border-t pt-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+                <Monitor className="w-4 h-4 text-blue-600 shrink-0" /> {t.ui_scale || 'Ukuran Tampilan Aplikasi'}
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {t.ui_scale_desc || 'Atur skala ukuran tampilan antarmuka kasir dan aplikasi agar nyaman di layar perangkat Anda.'}
+              </p>
+            </div>
+
+            {/* Pilihan Skala Ukuran */}
+            <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
+              {[
+                { value: 85, label: '85%', desc: t.scale_compact || 'Ringkas' },
+                { value: 100, label: '100%', desc: t.scale_normal || 'Standar' },
+                { value: 110, label: '110%', desc: t.scale_comfortable || 'Nyaman' },
+                { value: 120, label: '120%', desc: t.scale_large || 'Besar' }
+              ].map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => {
+                    setSettings(prev => ({ ...prev, displayScale: item.value }));
+                    onAddActivityLog(
+                      'Ubah Ukuran Tampilan',
+                      `Administrator mengubah skala tampilan menjadi ${item.value}% (${item.desc})`,
+                      'system'
+                    );
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
+                    (settings.displayScale ?? 100) === item.value
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200/80 shadow-2xs'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span className={`text-[9px] font-normal ${
+                    (settings.displayScale ?? 100) === item.value ? 'text-blue-100' : 'text-slate-400'
+                  }`}>
+                    ({item.desc})
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
         </section>

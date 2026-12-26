@@ -15,19 +15,8 @@ import {
   Cloud,
   Database,
   RefreshCw,
-  FileJson,
-  FileSpreadsheet
+  FileJson
 } from 'lucide-react';
-import { 
-  googleSignIn, 
-  logout as googleSignOut, 
-  findSyncFile, 
-  uploadSyncFile, 
-  downloadSyncFile, 
-  getCachedAccessToken,
-  setCachedAccessToken 
-} from '../googleDrive';
-import { User } from 'firebase/auth';
 
 interface SecuritySettingsProps {
   settings: StoreSettings;
@@ -41,12 +30,6 @@ interface SecuritySettingsProps {
   setTransactions: React.Dispatch<React.SetStateAction<Transaction[]>>;
   setActivityLogs: React.Dispatch<React.SetStateAction<ActivityLog[]>>;
   activityLogs: ActivityLog[];
-  googleUser: User | null;
-  setGoogleUser: React.Dispatch<React.SetStateAction<User | null>>;
-  googleToken: string | null;
-  setGoogleToken: React.Dispatch<React.SetStateAction<string | null>>;
-  isGDriveSyncing: boolean;
-  setIsGDriveSyncing: React.Dispatch<React.SetStateAction<boolean>>;
   t: any;
 }
 
@@ -62,12 +45,6 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
   setTransactions,
   setActivityLogs,
   activityLogs,
-  googleUser,
-  setGoogleUser,
-  googleToken,
-  setGoogleToken,
-  isGDriveSyncing,
-  setIsGDriveSyncing,
   t
 }) => {
   const [password, setPassword] = useState(settings.adminPassword || '1234');
@@ -94,196 +71,6 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
   const [pendingBackupData, setPendingBackupData] = useState<any>(null);
   const [restorePassword, setRestorePassword] = useState('');
   const [restorePassError, setRestorePassError] = useState('');
-
-  // Google Drive states
-  const [gdriveStatusMsg, setGdriveStatusMsg] = useState<string>('');
-  const [isGdriveSyncingManual, setIsGdriveSyncingManual] = useState<boolean>(false);
-  const [isGdriveRestoring, setIsGdriveRestoring] = useState<boolean>(false);
-
-  const handleGoogleSignInClick = async () => {
-    try {
-      setGdriveStatusMsg('Sedang menghubungkan ke Google Drive...');
-      const res = await googleSignIn();
-      if (res) {
-        setGoogleUser(res.user);
-        setGoogleToken(res.accessToken);
-        setGdriveStatusMsg('Berhasil terhubung ke Google Drive!');
-        onAddActivityLog(
-          'Integrasi Google Drive',
-          `Berhasil terhubung ke akun Google Drive: ${res.user.email}`,
-          'system'
-        );
-        
-        // Coba cari apakah sudah ada file cadangan sebelumnya
-        try {
-          const existingFileId = await findSyncFile(res.accessToken);
-          if (existingFileId) {
-            setSettings(prev => ({ ...prev, gdriveFileId: existingFileId }));
-          }
-        } catch (e) {
-          console.error(e);
-        }
-      }
-    } catch (err: any) {
-      setGdriveStatusMsg(`Gagal menghubungkan: ${err.message || err}`);
-    }
-  };
-
-  const handleGoogleSignOutClick = async () => {
-    if (!window.confirm('Apakah Anda yakin ingin memutuskan koneksi Google Drive? Sinkronisasi otomatis akan dinonaktifkan.')) {
-      return;
-    }
-    try {
-      await googleSignOut();
-      setGoogleUser(null);
-      setGoogleToken(null);
-      setSettings(prev => ({ ...prev, enableGDriveSync: false }));
-      setGdriveStatusMsg('Koneksi Google Drive terputus.');
-      onAddActivityLog(
-        'Integrasi Google Drive',
-        'Koneksi akun Google Drive diputuskan oleh pengguna.',
-        'system'
-      );
-    } catch (err: any) {
-      setGdriveStatusMsg(`Gagal memutuskan koneksi: ${err.message || err}`);
-    }
-  };
-
-  const handleToggleAutoSync = async () => {
-    const newValue = !settings.enableGDriveSync;
-    
-    if (newValue && !googleToken) {
-      try {
-        setGdriveStatusMsg('Silakan hubungkan akun Google Drive Anda terlebih dahulu.');
-        const res = await googleSignIn();
-        if (res) {
-          setGoogleUser(res.user);
-          setGoogleToken(res.accessToken);
-          setSettings(prev => ({ ...prev, enableGDriveSync: true }));
-          setGdriveStatusMsg('Sinkronisasi otomatis diaktifkan.');
-          onAddActivityLog(
-            'Integrasi Google Drive',
-            `Sinkronisasi otomatis diaktifkan untuk: ${res.user.email}`,
-            'system'
-          );
-          
-          const existingFileId = await findSyncFile(res.accessToken);
-          if (existingFileId) {
-            setSettings(prev => ({ ...prev, gdriveFileId: existingFileId }));
-          }
-        }
-      } catch (err: any) {
-        setGdriveStatusMsg(`Gagal mengaktifkan sinkronisasi: ${err.message || err}`);
-      }
-    } else {
-      setSettings(prev => ({ ...prev, enableGDriveSync: newValue }));
-      setGdriveStatusMsg(newValue ? 'Sinkronisasi otomatis diaktifkan.' : 'Sinkronisasi otomatis dinonaktifkan.');
-      onAddActivityLog(
-        'Integrasi Google Drive',
-        newValue ? 'Sinkronisasi otomatis diaktifkan.' : 'Sinkronisasi otomatis dinonaktifkan.',
-        'system'
-      );
-    }
-  };
-
-  const handleManualSyncToDrive = async () => {
-    const token = googleToken || getCachedAccessToken();
-    if (!token) {
-      setGdriveStatusMsg('Koneksi terputus. Silakan hubungkan kembali.');
-      return;
-    }
-
-    try {
-      setIsGdriveSyncingManual(true);
-      setGdriveStatusMsg('Mengunggah data ke Google Drive...');
-
-      const backupData = {
-        app: 'KasirPro Elite',
-        version: '1.0',
-        timestamp: new Date().toISOString(),
-        products,
-        transactions,
-        settings,
-        activityLogs
-      };
-
-      let fileId = settings.gdriveFileId || null;
-      if (!fileId) {
-        fileId = await findSyncFile(token);
-      }
-
-      const newFileId = await uploadSyncFile(token, backupData, fileId);
-      if (newFileId !== settings.gdriveFileId) {
-        setSettings(prev => ({ ...prev, gdriveFileId: newFileId }));
-      }
-
-      setGdriveStatusMsg('Data berhasil disinkronkan ke Google Drive!');
-      onAddActivityLog(
-        'Integrasi Google Drive',
-        'Sinkronisasi manual berhasil diselesaikan.',
-        'system'
-      );
-    } catch (err: any) {
-      setGdriveStatusMsg(`Sinkronisasi gagal: ${err.message || err}`);
-    } finally {
-      setIsGdriveSyncingManual(false);
-    }
-  };
-
-  const handleRestoreFromDrive = async () => {
-    const token = googleToken || getCachedAccessToken();
-    if (!token) {
-      setGdriveStatusMsg('Koneksi terputus. Silakan hubungkan kembali.');
-      return;
-    }
-
-    if (!window.confirm('Tindakan ini akan mengunduh data cadangan terakhir dari Google Drive dan menimpa database lokal Anda saat ini. Seluruh transaksi dan produk lokal akan digantikan oleh data cloud. Apakah Anda yakin ingin melanjutkan?')) {
-      return;
-    }
-
-    try {
-      setIsGdriveRestoring(true);
-      setGdriveStatusMsg('Mencari data cadangan di Google Drive...');
-
-      const fileId = settings.gdriveFileId || await findSyncFile(token);
-      if (!fileId) {
-        setGdriveStatusMsg('Tidak ditemukan file cadangan KasirPro Elite di Google Drive Anda.');
-        setIsGdriveRestoring(false);
-        return;
-      }
-
-      setGdriveStatusMsg('Mengunduh data dari Google Drive...');
-      const data = await downloadSyncFile(token, fileId);
-
-      if (data && data.app === 'KasirPro Elite') {
-        if (data.products) setProducts(data.products);
-        if (data.transactions) setTransactions(data.transactions);
-        if (data.activityLogs) setActivityLogs(data.activityLogs);
-        
-        if (data.settings) {
-          setSettings({
-            ...data.settings,
-            gdriveFileId: fileId,
-            enableGDriveSync: settings.enableGDriveSync
-          });
-        }
-
-        setGdriveStatusMsg('Pemulihan database dari Google Drive berhasil dilakukan!');
-        onAddActivityLog(
-          'Integrasi Google Drive',
-          'Berhasil memulihkan seluruh database toko dari Google Drive.',
-          'system'
-        );
-        alert('Berhasil! Database toko Anda telah dipulihkan dari Google Drive.');
-      } else {
-        throw new Error('Format file cadangan tidak valid atau rusak.');
-      }
-    } catch (err: any) {
-      setGdriveStatusMsg(`Gagal memulihkan data: ${err.message || err}`);
-    } finally {
-      setIsGdriveRestoring(false);
-    }
-  };
 
   const handleExportBackup = () => {
     try {
@@ -322,152 +109,6 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
     } catch (err) {
       console.error(err);
       alert('Gagal mengekspor cadangan.');
-    }
-  };
-
-  const handleExportToExcel = async () => {
-    try {
-      // 1. Prepare Sheet "Ringkasan Transaksi"
-      const transaksiData = transactions.map(t => ({
-        'ID Transaksi': t.id,
-        'Tanggal': t.date,
-        'Pelanggan': t.customerName || 'Umum',
-        'Status': t.status === 'Completed' ? 'Lunas' : t.status === 'Voided' ? 'Dibatalkan' : 'Sisa Tagihan / DP',
-        'Total Belanja (IDR)': t.total || 0,
-        'Diskon (IDR)': t.discount || 0,
-        'Total Akhir (IDR)': (t.total || 0) - (t.discount || 0),
-        'Uang Muka / DP (IDR)': t.downPayment || 0,
-        'Sisa Tagihan (IDR)': t.restPayment || 0,
-        'Metode Pembayaran': t.paymentMethod || 'Tunai',
-        'Catatan': t.notes || ''
-      }));
-
-      // 2. Prepare Sheet "Detail Produk Terjual"
-      const detailTransaksiData: any[] = [];
-      transactions.forEach(t => {
-        if (t.items && Array.isArray(t.items)) {
-          t.items.forEach(item => {
-            detailTransaksiData.push({
-              'ID Transaksi': t.id,
-              'Tanggal': t.date,
-              'Pelanggan': t.customerName || 'Umum',
-              'Nama Produk': item.name,
-              'Kategori': item.category || '',
-              'Qty': item.quantity,
-              'Satuan': item.unit || '',
-              'Harga Satuan (IDR)': item.price,
-              'Total Harga (IDR)': item.price * item.quantity
-            });
-          });
-        }
-      });
-
-      // 3. Prepare Sheet "Data Produk & Stok"
-      const produkData = products.map(p => ({
-        'ID Produk': p.id,
-        'Nama Produk': p.name,
-        'SKU/Barcode': p.sku || '',
-        'Kategori': p.category || '',
-        'Harga Beli (IDR)': p.buyPrice || 0,
-        'Harga Jual (IDR)': p.price || 0,
-        'Stok': p.stock || 0,
-        'Satuan': p.unit || '',
-        'Deskripsi': p.description || ''
-      }));
-
-      // 4. Prepare Sheet "Pengaturan Toko"
-      const pengaturanData = [{
-        'Nama Toko': settings.name || '',
-        'Alamat Toko': settings.address || '',
-        'No. Telepon / WA': settings.phone || '',
-        'Slogan / Footnote': settings.footnote || '',
-        'Mata Uang': 'IDR',
-        'Password Admin': settings.adminPassword || '1234',
-        'Password Edit Stok': settings.editStockPassword || '4321',
-        'Aktifkan Pengiriman': settings.enableDelivery ? 'Ya' : 'Tidak',
-        'Aktifkan Password Edit Stok': settings.enableEditStockPassword ? 'Ya' : 'Tidak'
-      }];
-
-      // 5. Prepare Sheet "Log Aktivitas"
-      const logData = activityLogs.map(l => ({
-        'ID Log': l.id,
-        'Waktu': l.timestamp,
-        'Kategori': l.category || 'system',
-        'Aksi': l.action,
-        'Detail Aktivitas': l.details
-      }));
-
-      const XLSX = await import('xlsx');
-      
-      const wb = XLSX.utils.book_new();
-
-      const wsTransaksi = XLSX.utils.json_to_sheet(transaksiData);
-      const wsDetail = XLSX.utils.json_to_sheet(detailTransaksiData);
-      const wsProduk = XLSX.utils.json_to_sheet(produkData);
-      const wsPengaturan = XLSX.utils.json_to_sheet(pengaturanData);
-      const wsLogs = XLSX.utils.json_to_sheet(logData);
-
-      // Add sheets to workbook
-      XLSX.utils.book_append_sheet(wb, wsTransaksi, 'Ringkasan Transaksi');
-      XLSX.utils.book_append_sheet(wb, wsDetail, 'Detail Produk Terjual');
-      XLSX.utils.book_append_sheet(wb, wsProduk, 'Data Produk & Stok');
-      XLSX.utils.book_append_sheet(wb, wsPengaturan, 'Pengaturan Toko');
-      XLSX.utils.book_append_sheet(wb, wsLogs, 'Log Aktivitas');
-
-      // Generate binary buffer
-      const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-      const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-
-      const fileName = `kasirpro_database_${new Date().toISOString().split('T')[0]}.xlsx`;
-
-      // Try File System Access API so user can pick where to save
-      let savedSuccessfully = false;
-      if ('showSaveFilePicker' in window) {
-        try {
-          // @ts-ignore
-          const handle = await window.showSaveFilePicker({
-            suggestedName: fileName,
-            types: [{
-              description: 'Excel File (*.xlsx)',
-              accept: {
-                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx']
-              }
-            }]
-          });
-          const writable = await handle.createWritable();
-          await writable.write(blob);
-          await writable.close();
-          savedSuccessfully = true;
-          alert('Berhasil mengekspor data! File Excel (.xlsx) telah disimpan di lokasi pilihan Anda.');
-        } catch (pickerErr: any) {
-          if (pickerErr.name === 'AbortError') {
-            return; // User canceled the dialog
-          }
-          console.warn('File System Access API failed or rejected, falling back to traditional download.', pickerErr);
-        }
-      }
-
-      // Traditional fallback download if showSaveFilePicker is not supported or was rejected
-      if (!savedSuccessfully) {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-        alert('File Excel berhasil diekspor dan diunduh secara otomatis ke folder Downloads perangkat Anda!');
-      }
-
-      onAddActivityLog(
-        'Ekspor Excel',
-        'Administrator mengekspor database toko ke format file Microsoft Excel (.xlsx)',
-        'system'
-      );
-    } catch (err: any) {
-      console.error(err);
-      alert('Gagal mengekspor data ke Excel: ' + (err.message || err));
     }
   };
 
@@ -841,128 +482,6 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
           )}
         </section>
 
-        {/* Seksi Baru: Sinkronisasi Google Drive */}
-        <section className="space-y-4 border-t border-slate-100 pt-5">
-          <div className="flex items-center justify-between border-b border-slate-50 pb-2">
-            <div className="flex items-center gap-2.5">
-              <Cloud className="w-5 h-5 text-slate-500 shrink-0" />
-              <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest">Sinkronisasi Cloud Google Drive</h3>
-            </div>
-            {isGDriveSyncing && (
-              <span className="text-[10px] bg-blue-50 text-blue-600 font-bold px-2 py-0.5 rounded-full flex items-center gap-1 animate-pulse">
-                <RefreshCw className="w-3 h-3 animate-spin" /> Menyinkronkan...
-              </span>
-            )}
-          </div>
-
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            Aktifkan fitur sinkronisasi otomatis agar seluruh data transaksi, produk, pengaturan toko, dan log aktivitas tersimpan dengan aman di akun Google Drive pribadi Anda secara real-time.
-          </p>
-
-          <div className="bg-slate-50/50 border border-slate-100 rounded-xl p-5 space-y-4">
-            {/* Status Koneksi */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <p className="text-xs font-bold text-slate-800">Status Akun</p>
-                {googleUser ? (
-                  <div className="flex items-center gap-2">
-                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                    <p className="text-xs text-slate-600 font-medium">
-                      Terhubung sebagai <span className="font-bold text-slate-800">{googleUser.email}</span>
-                    </p>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <div className="w-2.5 h-2.5 rounded-full bg-slate-300" />
-                    <p className="text-xs text-slate-500 font-medium">Belum terhubung ke Google Drive</p>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                {googleUser ? (
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignOutClick}
-                    className="px-4 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs rounded-lg border border-red-100 transition-all active:scale-95"
-                  >
-                    Putuskan Koneksi
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignInClick}
-                    className="flex items-center justify-center gap-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs py-2 px-4 rounded-xl shadow-sm hover:shadow active:scale-95 transition-all cursor-pointer"
-                  >
-                    <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-4 h-4">
-                      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                    </svg>
-                    Hubungkan ke Google Drive
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Toggle Sinkronisasi Otomatis */}
-            <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-100">
-              <div>
-                <p className="text-xs font-bold text-slate-800">Simpan Otomatis (Auto-Sync)</p>
-                <p className="text-[9px] text-slate-400 mt-0.5 font-medium leading-tight">
-                  Simpan data transaksi, produk, dan pengaturan otomatis setiap ada perubahan (dengan jeda aman 5 detik).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleToggleAutoSync}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
-                  settings.enableGDriveSync ? 'bg-blue-600' : 'bg-slate-200'
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                    settings.enableGDriveSync ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Kontrol Manual Sync */}
-            {googleUser && (
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleManualSyncToDrive}
-                  disabled={isGdriveSyncingManual}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold text-xs rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isGdriveSyncingManual ? 'animate-spin' : ''}`} />
-                  {isGdriveSyncingManual ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRestoreFromDrive}
-                  disabled={isGdriveRestoring}
-                  className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-lg shadow-sm hover:shadow transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {isGdriveRestoring ? 'Memulihkan...' : 'Pulihkan dari Drive'}
-                </button>
-              </div>
-            )}
-
-            {/* Pesan Status Terakhir */}
-            {gdriveStatusMsg && (
-              <p className="text-[10px] font-bold text-blue-600 bg-blue-50/50 p-2.5 rounded-lg border border-blue-50 leading-relaxed">
-                ℹ️ {gdriveStatusMsg}
-              </p>
-            )}
-          </div>
-        </section>
-
         {/* Seksi 4: Pencadangan & Pemulihan (Backup & Restore) */}
         <section className="space-y-4 border-t border-slate-100 pt-5">
           <div className="flex items-center gap-2.5 border-b border-slate-50 pb-2">
@@ -974,30 +493,7 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
             Amankan data transaksi, produk, log, dan pengaturan toko Anda dengan mengunduh file cadangan manual. File cadangan ini dapat Anda simpan dengan aman atau unggah ke penyimpanan cloud (seperti <b>OneDrive</b>, <b>Google Drive</b>, <b>iCloud</b>, dsb) untuk sinkronisasi antar perangkat.
           </p>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1">
-            {/* Download Excel */}
-            <div className="bg-slate-50/50 border border-slate-100 rounded-xl p-4 space-y-3 flex flex-col justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg">
-                    <FileSpreadsheet className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-xs font-bold text-slate-800">Ekspor Excel (.xlsx)</h4>
-                </div>
-                <p className="text-[10px] text-slate-400 leading-relaxed">
-                  Ekspor data lengkap ke Microsoft Excel (.xlsx) dengan multi-sheet. Anda dapat menentukan sendiri folder atau tempat penyimpanan file.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleExportToExcel}
-                className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-95"
-              >
-                <FileSpreadsheet className="w-4 h-4" /> Ekspor & Pilih Tempat
-              </button>
-            </div>
-
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-1">
             {/* Download Backup */}
             <div className="bg-slate-50/50 border border-slate-100 rounded-xl p-4 space-y-3 flex flex-col justify-between">
               <div className="space-y-1">
@@ -1008,7 +504,7 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
                   <h4 className="text-xs font-bold text-slate-800">Ekspor Cadangan (.json)</h4>
                 </div>
                 <p className="text-[10px] text-slate-400 leading-relaxed">
-                  Unduh seluruh database lokal Anda ke dalam satu file berkas JSON aman untuk disimpan sebagai cadangan lengkap.
+                  Unduh seluruh data database lokal Anda ke dalam satu file berkas aman. Lakukan hal ini secara berkala untuk menjaga keamanan data Anda.
                 </p>
               </div>
 
@@ -1074,12 +570,12 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
               <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">Petunjuk Sinkronisasi Cloud (OneDrive / Google Drive)</h4>
             </div>
             <p className="text-[10px] text-slate-500 leading-relaxed">
-              Karena KasirPro Elite beroperasi penuh secara lokal (Offline-First) untuk performa instan dan keamanan privasi maksimal, sinkronisasi cloud dilakukan secara mandiri menggunakan file cadangan atau file Excel:
+              Karena KasirPro Elite beroperasi penuh secara lokal (Offline-First) untuk performa instan dan keamanan privasi maksimal, sinkronisasi cloud dilakukan secara mandiri menggunakan file cadangan:
             </p>
             <ul className="text-[10px] text-slate-500 space-y-1 pl-4 list-disc font-medium leading-relaxed">
-              <li><b>Pilih Folder OneDrive / Google Drive:</b> Saat Anda mengklik <b>Ekspor & Pilih Tempat</b>, jendela pencarian penyimpanan komputer akan muncul. Anda dapat memilih langsung folder sinkronisasi lokal dari OneDrive, Google Drive, iCloud, atau folder di harddisk Anda, dan file akan tersimpan langsung di sana!</li>
-              <li><b>Pencadangan Berjangka:</b> Lakukan pencadangan berkala dengan mengunduh file JSON atau Excel Anda, lalu simpan ke folder awan untuk menjaga data aman di awan secara gratis dan efisien.</li>
-              <li><b>Pemulihan Data:</b> Di perangkat baru Anda, unduh file JSON cadangan Anda dari cloud, lalu klik <b>Pilih & Impor Cadangan</b> untuk memulihkan seluruh data toko secara instan!</li>
+              <li><b>Langkah 1:</b> Klik tombol <b>Unduh File Cadangan</b> di atas untuk mengekspor database toko Anda ke file JSON.</li>
+              <li><b>Langkah 2:</b> Simpan/unggah file JSON tersebut ke penyimpanan awan pribadi Anda (seperti folder OneDrive atau Google Drive).</li>
+              <li><b>Langkah 3:</b> Di perangkat lain, unduh file JSON dari cloud drive Anda, lalu gunakan tombol <b>Pilih & Impor Cadangan</b> untuk memulihkan seluruh data secara instan!</li>
             </ul>
           </div>
         </section>

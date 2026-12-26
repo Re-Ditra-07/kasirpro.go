@@ -1,7 +1,14 @@
 
 import React, { useState } from 'react';
 import { Product, StoreSettings } from '../types';
-import { Search, Pencil, Sparkles, Package, Lock, AlertTriangle } from 'lucide-react';
+import { Search, Pencil, Sparkles, Package, Lock, AlertTriangle, ShieldCheck } from 'lucide-react';
+import {
+  WarrantyUnit,
+  formatWarrantyDuration,
+  smartConvertWarranty,
+  stepWarrantyValue,
+  normalizeWarrantyUnit
+} from '../utils/warranty';
 
 interface InventoryProps {
   products: Product[];
@@ -25,8 +32,11 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
     unit: units[0] || 'pcs',
     category: 'BARANG',
     costPrice: '',
-    supplier: ''
+    supplier: '',
+    warrantyDuration: 0,
+    warrantyUnit: 'day' as WarrantyUnit
   });
+  const [warrantyInputStr, setWarrantyInputStr] = useState('0');
 
   // Verification modal states for security edits and deletes
   const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
@@ -44,10 +54,77 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
     return String(val).replace(/\./g, '');
   };
 
+  const handleWarrantyInputChange = (rawVal: string) => {
+    const clean = rawVal.replace(/\D/g, '');
+    setWarrantyInputStr(clean);
+    if (!clean) {
+      setFormData(prev => ({ ...prev, warrantyDuration: 0 }));
+      return;
+    }
+    const num = parseInt(clean, 10);
+    if (isNaN(num) || num < 0) return;
+    if (num === 0) {
+      setFormData(prev => ({ ...prev, warrantyDuration: 0 }));
+      setWarrantyInputStr('0');
+      return;
+    }
+    const converted = smartConvertWarranty(num, formData.warrantyUnit);
+    setFormData(prev => ({
+      ...prev,
+      warrantyDuration: converted.duration,
+      warrantyUnit: converted.unit
+    }));
+    setWarrantyInputStr(String(converted.duration));
+  };
+
+  const handleWarrantyBlur = () => {
+    if (!warrantyInputStr || isNaN(parseInt(warrantyInputStr, 10)) || parseInt(warrantyInputStr, 10) < 0) {
+      setFormData(prev => ({ ...prev, warrantyDuration: 0 }));
+      setWarrantyInputStr('0');
+    }
+  };
+
+  const handleStepWarranty = (delta: number) => {
+    const next = stepWarrantyValue(formData.warrantyDuration, formData.warrantyUnit, delta);
+    setFormData(prev => ({
+      ...prev,
+      warrantyDuration: next.duration,
+      warrantyUnit: next.unit
+    }));
+    setWarrantyInputStr(String(next.duration));
+  };
+
+  const handleSelectWarrantyUnit = (unitId: WarrantyUnit) => {
+    const next = normalizeWarrantyUnit(formData.warrantyDuration, unitId);
+    setFormData(prev => ({
+      ...prev,
+      warrantyDuration: next.duration,
+      warrantyUnit: next.unit
+    }));
+    setWarrantyInputStr(String(next.duration));
+  };
+
+  const resetForm = () => {
+    setFormData({
+      name: '',
+      resi: '',
+      price: '',
+      unit: units[0] || 'pcs',
+      category: 'BARANG',
+      costPrice: '',
+      supplier: '',
+      warrantyDuration: 0,
+      warrantyUnit: 'day'
+    });
+    setWarrantyInputStr('0');
+  };
+
   const handleOpenEdit = (product: Product) => {
     if (!product || !product.id) return;
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setEditingId(String(product.id));
+    const dur = product.warrantyDuration ?? 0;
+    const unit: WarrantyUnit = product.warrantyUnit ?? 'day';
     setFormData({
       name: product.name,
       resi: product.resi || '',
@@ -55,8 +132,11 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
       unit: product.unit,
       category: product.category || 'BARANG',
       costPrice: product.costPrice !== undefined ? String(product.costPrice) : '',
-      supplier: product.supplier || ''
+      supplier: product.supplier || '',
+      warrantyDuration: dur,
+      warrantyUnit: unit
     });
+    setWarrantyInputStr(String(dur));
     setIsAdding(true);
   };
 
@@ -94,18 +174,23 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
             unit: formData.unit, 
             category: formData.category,
             costPrice: isNaN(rawCostPrice) ? 0 : rawCostPrice,
-            supplier: formData.supplier.trim()
+            supplier: formData.supplier.trim(),
+            warrantyDuration: formData.warrantyDuration > 0 ? formData.warrantyDuration : 0,
+            warrantyUnit: formData.warrantyDuration > 0 ? formData.warrantyUnit : 'day'
           }
         : p
     ));
 
+    const warrantyLogText = formData.warrantyDuration > 0
+      ? `, garansi ${formatWarrantyDuration(formData.warrantyDuration, formData.warrantyUnit, 'id')}`
+      : '';
     onAddActivityLog(
       'Mengubah Barang',
-      `Mengubah detail barang "${originalName}" menjadi "${formData.name.trim()}" (${formData.category === 'JASA' ? 'Jasa' : 'Barang'}) dengan harga baru ${formatCurrency(rawPrice)}`,
+      `Mengubah detail barang "${originalName}" menjadi "${formData.name.trim()}" (${formData.category === 'JASA' ? 'Jasa' : 'Barang'}) dengan harga baru ${formatCurrency(rawPrice)}${warrantyLogText}`,
       'product'
     );
 
-    setFormData({ name: '', resi: '', price: '', unit: units[0] || 'pcs', category: 'BARANG', costPrice: '', supplier: '' });
+    resetForm();
     setIsAdding(false);
     setEditingId(null);
   };
@@ -145,17 +230,22 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
         unit: formData.unit,
         category: formData.category,
         costPrice: isNaN(rawCostPrice) ? 0 : rawCostPrice,
-        supplier: formData.supplier.trim()
+        supplier: formData.supplier.trim(),
+        warrantyDuration: formData.warrantyDuration > 0 ? formData.warrantyDuration : 0,
+        warrantyUnit: formData.warrantyDuration > 0 ? formData.warrantyUnit : 'day'
       };
       setProducts(prev => [...prev, newProduct]);
 
+      const warrantyLogText = formData.warrantyDuration > 0
+        ? ` (garansi ${formatWarrantyDuration(formData.warrantyDuration, formData.warrantyUnit, 'id')})`
+        : '';
       onAddActivityLog(
         'Menambah Barang',
-        `Menambah barang baru "${formData.name.trim()}" (${formData.category === 'JASA' ? 'Jasa' : 'Barang'}) seharga ${formatCurrency(rawPrice)}`,
+        `Menambah barang baru "${formData.name.trim()}" (${formData.category === 'JASA' ? 'Jasa' : 'Barang'}) seharga ${formatCurrency(rawPrice)}${warrantyLogText}`,
         'product'
       );
 
-      setFormData({ name: '', resi: '', price: '', unit: units[0] || 'pcs', category: 'BARANG', costPrice: '', supplier: '' });
+      resetForm();
       setIsAdding(false);
       setEditingId(null);
     }
@@ -269,7 +359,7 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
             type="button"
             onClick={() => {
               setEditingId(null);
-              setFormData({ name: '', resi: '', price: '', unit: units[0] || 'pcs', category: 'BARANG', costPrice: '', supplier: '' });
+              resetForm();
               setIsAdding(true);
             }}
             className="bg-blue-600 text-white px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 active:scale-95 text-xs"
@@ -379,6 +469,89 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
                 className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
               />
             </div>
+
+            {/* Row 3: Menu Garansi Produk / Jasa (Mengikuti status Fitur Garansi di Pengaturan) */}
+            {settings.enableWarranty && (
+            <div className="md:col-span-12">
+              <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 text-slate-800">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="text-xs font-black uppercase tracking-wider">{t.warranty || 'Garansi'}:</span>
+                  </div>
+
+                  {/* Stepper Jumlah Waktu */}
+                  <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => handleStepWarranty(-1)}
+                      disabled={formData.warrantyDuration <= 0}
+                      className={`w-6 h-6 rounded text-xs flex items-center justify-center transition-colors shadow-2xs active:scale-95 ${
+                        formData.warrantyDuration <= 0
+                          ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
+                          : 'bg-slate-50 hover:bg-slate-200 text-slate-700 font-black cursor-pointer'
+                      }`}
+                      title="Kurangi"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={warrantyInputStr}
+                      onChange={(e) => handleWarrantyInputChange(e.target.value)}
+                      onBlur={handleWarrantyBlur}
+                      className="w-10 text-center font-black text-xs text-slate-800 bg-transparent outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleStepWarranty(1)}
+                      className="w-6 h-6 rounded bg-slate-50 hover:bg-slate-200 text-slate-700 font-black text-xs flex items-center justify-center transition-colors shadow-2xs active:scale-95 cursor-pointer"
+                      title="Tambah"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  {/* Pilihan Type Garansi */}
+                  <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
+                    {[
+                      { id: 'day' as const, label: t.warranty_day || 'Hari' },
+                      { id: 'week' as const, label: t.warranty_week || 'Minggu' },
+                      { id: 'month' as const, label: t.warranty_month || 'Bulan' },
+                      { id: 'year' as const, label: t.warranty_year || 'Tahun' },
+                    ].map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => handleSelectWarrantyUnit(u.id)}
+                        className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${
+                          formData.warrantyUnit === u.id
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                      >
+                        {u.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Status Ringkas */}
+                {formData.warrantyDuration > 0 ? (
+                  <div className="flex items-center gap-1.5 text-[11px] font-black text-emerald-800 bg-emerald-50 px-3 py-1 rounded-lg border border-emerald-200/70 shadow-2xs">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>{formatWarrantyDuration(formData.warrantyDuration, formData.warrantyUnit, settings.language || 'id')}</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 bg-white px-3 py-1 rounded-lg border border-slate-200/70 shadow-2xs">
+                    <span className="w-2 h-2 rounded-full bg-slate-300"></span>
+                    <span>{t.no_warranty || 'Tanpa Garansi'}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+            )}
             <div className="md:col-span-12 flex justify-end gap-2 mt-2 border-t pt-4 border-slate-200/50">
               <button 
                 type="button" 
@@ -410,6 +583,7 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
                 <th className="px-4 py-3">{t.cost_price}</th>
                 <th className="px-4 py-3">{t.price}</th>
                 <th className="px-4 py-3">{t.supplier}</th>
+                {settings.enableWarranty && <th className="px-4 py-3">{t.warranty || 'Garansi'}</th>}
                 <th className="px-4 py-3 text-center">{t.action}</th>
               </tr>
             </thead>
@@ -440,6 +614,18 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
                   <td className="px-4 py-2.5 text-slate-500 font-bold text-xs">
                     {p.supplier || '-'}
                   </td>
+                  {settings.enableWarranty && (
+                    <td className="px-4 py-2.5">
+                      {p.warrantyDuration && p.warrantyDuration > 0 ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200/80 whitespace-nowrap">
+                          <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                          {formatWarrantyDuration(p.warrantyDuration, p.warrantyUnit || 'day', settings.language || 'id')}
+                        </span>
+                      ) : (
+                        <span className="text-slate-300 font-bold text-xs">-</span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-4 py-2.5">
                     <div className="flex justify-center items-center gap-1.5">
                        <button 
@@ -474,7 +660,7 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
               ))}
               {filteredProducts.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-6 py-32 text-center">
+                  <td colSpan={settings.enableWarranty ? 9 : 8} className="px-6 py-32 text-center">
                     <div className="flex flex-col items-center opacity-30">
                       <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center mb-6">
                         <Package className="w-12 h-12 text-slate-400" />

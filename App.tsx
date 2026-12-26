@@ -15,16 +15,6 @@ import InvoicePreviewModal from './components/InvoicePreviewModal';
 import { translations } from './translations';
 import defaultLunasStamp from './assets/LUNAS.png';
 import { Lock, AlertTriangle } from 'lucide-react';
-import { 
-  initAuth, 
-  googleSignIn, 
-  logout as googleSignOut, 
-  findSyncFile, 
-  uploadSyncFile, 
-  getCachedAccessToken, 
-  setCachedAccessToken 
-} from './googleDrive';
-import { User } from 'firebase/auth';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'kasir_pro_products',
@@ -38,12 +28,6 @@ const DEFAULT_LUNAS_STAMP = defaultLunasStamp;
 const App: React.FC = () => {
   const [activeView, setActiveView] = useState<View>('dashboard');
   const [highlightDate, setHighlightDate] = useState<string | null>(null);
-  
-  // Google Drive sync states
-  const [googleUser, setGoogleUser] = useState<User | null>(null);
-  const [googleToken, setGoogleToken] = useState<string | null>(null);
-  const [isGDriveSyncing, setIsGDriveSyncing] = useState<boolean>(false);
-
   const handleNavigateToHistory = (date: string) => {
     setHighlightDate(date);
     setActiveView('history');
@@ -148,13 +132,28 @@ const App: React.FC = () => {
       savedCustomSize: { width: 100, height: 150 },
       units: ['pcs', 'unit', 'box', 'kg', 'liter'],
       language: 'id',
+      invoiceLanguage: 'id',
       slogan: 'PROFIT THROUGH PRECISION',
       invoiceNotes: 'Barang yang sudah di beli tidak dapat di kembalikan, kecuali bergaransi',
       adminPassword: '1234',
       paidStampUrl: DEFAULT_LUNAS_STAMP,
       enableDelivery: true,
+      enableTax: false,
+      taxRate: 12,
       enableEditStockPassword: false,
-      editStockPassword: '4321'
+      editStockPassword: '4321',
+      displayScale: 100,
+      enableWarranty: false,
+      defaultWarrantyDuration: 0,
+      defaultWarrantyUnit: 'day',
+      appTheme: 'default',
+      printerConfig: {
+        mode: 'browser',
+        autoPrintDirect: true,
+        thermalWidth: 58,
+        autoCut: true,
+        serialBaudRate: 9600
+      }
     };
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
@@ -230,6 +229,26 @@ const App: React.FC = () => {
     localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
   }, [settings]);
 
+  // Terapkan skala ukuran tampilan aplikasi (zoom antarmuka)
+  useEffect(() => {
+    const scale = (settings.displayScale || 100) / 100;
+    if (typeof document !== 'undefined') {
+      const root = document.getElementById('root');
+      if (root) {
+        (root.style as any).zoom = `${scale}`;
+      } else {
+        (document.documentElement.style as any).zoom = `${scale}`;
+      }
+    }
+  }, [settings.displayScale]);
+
+  // Terapkan tema antarmuka aplikasi
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', settings.appTheme || 'default');
+    }
+  }, [settings.appTheme]);
+
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(transactions));
   }, [transactions]);
@@ -237,80 +256,6 @@ const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(activityLogs));
   }, [activityLogs]);
-
-  // Inisialisasi Auth Google Drive pada saat memuat halaman
-  useEffect(() => {
-    const unsubscribe = initAuth(
-      (user, token) => {
-        setGoogleUser(user);
-        setGoogleToken(token);
-      },
-      () => {
-        setGoogleUser(null);
-        setGoogleToken(null);
-      }
-    );
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, []);
-
-  // Sinkronisasi otomatis (debounced) ke Google Drive
-  const lastSyncContentRef = React.useRef<string>('');
-
-  useEffect(() => {
-    if (!settings.enableGDriveSync) return;
-    const token = googleToken || getCachedAccessToken();
-    if (!token) return;
-
-    const currentContent = JSON.stringify({
-      products,
-      transactions,
-      activityLogsLength: activityLogs.length,
-      settingsName: settings.name,
-      settingsAddress: settings.address,
-      settingsPhone: settings.phone,
-      settingsFootnote: settings.footnote
-    });
-
-    if (lastSyncContentRef.current === currentContent) return;
-
-    const delayDebounceFn = setTimeout(async () => {
-      try {
-        setIsGDriveSyncing(true);
-        
-        const backupData = {
-          app: 'KasirPro Elite',
-          version: '1.0',
-          timestamp: new Date().toISOString(),
-          products,
-          transactions,
-          settings,
-          activityLogs
-        };
-
-        let fileId = settings.gdriveFileId || null;
-        if (!fileId) {
-          fileId = await findSyncFile(token);
-        }
-
-        const newFileId = await uploadSyncFile(token, backupData, fileId);
-        lastSyncContentRef.current = currentContent;
-        
-        if (newFileId !== settings.gdriveFileId) {
-          setSettings(prev => ({ ...prev, gdriveFileId: newFileId }));
-        }
-      } catch (err) {
-        console.error('Auto-sync to Google Drive failed:', err);
-      } finally {
-        setIsGDriveSyncing(false);
-      }
-    }, 5000);
-
-    return () => clearTimeout(delayDebounceFn);
-  }, [products, transactions, activityLogs, settings, googleToken]);
 
   const handleResetDatabase = () => {
     if (window.confirm(t.confirm_clear_all)) {
@@ -381,7 +326,7 @@ const App: React.FC = () => {
     }
     setTransactions(prev => prev.map(tr => {
       if (String(tr.id).trim() === targetId) {
-        return { ...tr, status: 'Completed', restPayment: 0, downPayment: tr.total - (tr.discount || 0) };
+        return { ...tr, status: 'Completed', restPayment: 0, downPayment: tr.total - (tr.discount || 0) + (tr.tax || 0) };
       }
       return tr;
     }));
@@ -416,7 +361,7 @@ const App: React.FC = () => {
     
     const isEdit = transactions.some(t => String(t.id).trim() === String(tr.id).trim());
     const actionLabel = isEdit ? 'Mengedit Transaksi' : 'Simpan & Selesai';
-    const grandTotal = tr.total - (tr.discount || 0);
+    const grandTotal = tr.total - (tr.discount || 0) + (tr.tax || 0);
     const formattedTotal = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(grandTotal);
     const detailLabel = `Transaksi #${tr.id} atas nama "${tr.customerName || 'Pelanggan'}" dengan total ${formattedTotal} berhasil disimpan`;
     
@@ -477,6 +422,7 @@ const App: React.FC = () => {
               t={t} 
               transactions={transactions}
               settings={settings}
+              onInvoiceLanguageChange={(lang) => setSettings(prev => ({ ...prev, invoiceLanguage: lang }))}
             />
           )}
           {activeView === 'inventory' && (
@@ -545,12 +491,6 @@ const App: React.FC = () => {
               setTransactions={setTransactions}
               setActivityLogs={setActivityLogs}
               activityLogs={activityLogs}
-              googleUser={googleUser}
-              setGoogleUser={setGoogleUser}
-              googleToken={googleToken}
-              setGoogleToken={setGoogleToken}
-              isGDriveSyncing={isGDriveSyncing}
-              setIsGDriveSyncing={setIsGDriveSyncing}
               t={t}
             />
           )}

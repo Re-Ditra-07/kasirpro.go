@@ -88,7 +88,7 @@ const SalesTraffic: React.FC<SalesTrafficProps> = ({ products, transactions, t, 
           dailyMap[dayStr] = { date: dayStr, revenue: 0, modal: 0, profit: 0, txCount: 0 };
         }
 
-        const rev = tx.total - (tx.discount || 0);
+        const rev = tx.total - (tx.discount || 0) + (tx.tax || 0);
         const cost = tx.items.reduce((sum, item) => sum + (getItemCostPrice(item) * item.quantity), 0);
         const profit = rev - cost;
 

@@ -8,10 +8,13 @@ export interface Product {
   resi?: string;
   costPrice?: number;
   supplier?: string;
+  warrantyDuration?: number;
+  warrantyUnit?: 'day' | 'week' | 'month' | 'year';
 }
 
 export interface CartItem extends Product {
   quantity: number;
+  warrantyValidUntil?: string; // YYYY-MM-DD
 }
 
 export interface CustomSize {
@@ -29,15 +32,40 @@ export interface StoreSettings {
   savedCustomSize?: CustomSize;
   units: string[];
   language: 'id' | 'en';
+  invoiceLanguage?: 'id' | 'en'; // Bahasa khusus tampilan nota (ID / EN)
   slogan?: string; // Teks di bagian bawah nota
   invoiceNotes?: string; // Catatan/Kebijakan pengembalian
   adminPassword?: string;
   paidStampUrl?: string;
   enableDelivery?: boolean;
+  enableTax?: boolean;
+  taxRate?: number;
   enableEditStockPassword?: boolean;
   editStockPassword?: string;
-  enableGDriveSync?: boolean;
-  gdriveFileId?: string;
+  displayScale?: number; // Skala ukuran tampilan aplikasi (persen: 85, 100, 110, 120)
+  previewZoom?: number; // Default zoom tampilan pratinjau nota (persen)
+  enableWarranty?: boolean; // Fitur Garansi aktif secara default
+  defaultWarrantyDuration?: number;
+  defaultWarrantyUnit?: 'day' | 'week' | 'month' | 'year';
+  appTheme?: AppTheme; // Tema tampilan antarmuka aplikasi
+  printerConfig?: PrinterConfig; // Pengaturan koneksi & driver printer
+}
+
+export type AppTheme = 'default' | 'classic' | 'professional' | 'dark' | 'ocean' | 'warm';
+
+export type PrinterConnectionMode = 'browser' | 'qz' | 'webusb' | 'webserial' | 'webbluetooth';
+
+export interface PrinterConfig {
+  mode: PrinterConnectionMode;
+  selectedPrinterName?: string;
+  autoPrintDirect?: boolean;
+  usbDeviceName?: string;
+  usbVendorId?: number;
+  usbProductId?: number;
+  serialBaudRate?: number;
+  bluetoothDeviceName?: string;
+  thermalWidth?: 58 | 80;
+  autoCut?: boolean;
 }
 
 export interface Transaction {
@@ -48,12 +76,19 @@ export interface Transaction {
   expedition: string;
   items: CartItem[];
   total: number;
+  tax?: number;
+  taxRate?: number;
   discount?: number;
   downPayment: number;
   restPayment: number;
   deliveryInfo?: string;
   notes?: string;
+  shippingFee?: number;
   status: 'Completed' | 'Pending' | 'Voided';
+  warrantyEnabled?: boolean;
+  warrantyDuration?: number;
+  warrantyUnit?: 'day' | 'week' | 'month' | 'year';
+  warrantyValidUntil?: string; // YYYY-MM-DD
 }
 
 export interface ActivityLog {

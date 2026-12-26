@@ -1,6 +1,8 @@
 
 import React from 'react';
 import { Transaction, StoreSettings, PaperSize, InvoiceType } from '../types';
+import { translations } from '../translations';
+import { formatWarrantyDuration, formatWarrantyDate, calculateWarrantyExpiry } from '../utils/warranty';
 
 interface PrintInvoiceProps {
   transaction: Transaction;
@@ -21,6 +23,9 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
   customHeight,
   t
 }) => {
+  const invoiceLang = settings.invoiceLanguage || (settings.language === 'en' ? 'en' : 'id');
+  const it = translations[invoiceLang] || t;
+
   const formatCurrency = (val: number) => 
     new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
 
@@ -30,6 +35,35 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
   const isThermal = paperSize === 'Thermal' || paperSize === 'Thermal50' || (paperSize === 'Custom' && actualWidth < 110);
   const isLarge = paperSize === 'A4' || paperSize === 'A5' || (paperSize === 'Custom' && actualWidth >= 110);
   const isDelivery = invoiceType === 'delivery';
+
+  const warrantedItems = transaction.items.filter(
+    item => item.id !== 'SHIPPING_FEE' && item.warrantyDuration && item.warrantyDuration > 0
+  );
+  const hasInvoiceWarranty = Boolean(
+    transaction.warrantyEnabled && transaction.warrantyDuration && transaction.warrantyDuration > 0
+  );
+  const showWarrantyPerItem = warrantedItems.length >= 2 || (warrantedItems.length === 1 && hasInvoiceWarranty);
+  const headerWarranty = !showWarrantyPerItem
+    ? (hasInvoiceWarranty
+        ? {
+            duration: transaction.warrantyDuration!,
+            unit: transaction.warrantyUnit || 'day',
+            validUntil: transaction.warrantyValidUntil || calculateWarrantyExpiry(transaction.date, transaction.warrantyDuration!, transaction.warrantyUnit || 'day')
+          }
+        : warrantedItems.length === 1
+          ? {
+              duration: warrantedItems[0].warrantyDuration!,
+              unit: warrantedItems[0].warrantyUnit || 'day',
+              validUntil: warrantedItems[0].warrantyValidUntil || calculateWarrantyExpiry(transaction.date, warrantedItems[0].warrantyDuration!, warrantedItems[0].warrantyUnit || 'day')
+            }
+          : null)
+    : (hasInvoiceWarranty && warrantedItems.length === 1
+        ? {
+            duration: transaction.warrantyDuration!,
+            unit: transaction.warrantyUnit || 'day',
+            validUntil: transaction.warrantyValidUntil || calculateWarrantyExpiry(transaction.date, transaction.warrantyDuration!, transaction.warrantyUnit || 'day')
+          }
+        : null);
 
   const containerStyle: React.CSSProperties = {
     width: paperSize === 'A4' ? '210mm' : 
@@ -45,7 +79,7 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
   };
 
   return (
-    <div style={containerStyle} className={`text-black font-calibri leading-tight mx-auto border border-transparent ${isThermal ? 'p-1 text-[8px]' : 'p-8 text-sm'}`}>
+    <div style={containerStyle} className={`invoice-paper text-black font-calibri leading-tight mx-auto border border-transparent ${isThermal ? 'p-1 text-[8px]' : 'p-8 text-sm'}`}>
       <style>
         {`
           @media print {
@@ -83,7 +117,7 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
             />
           ) : (
             <div className="opacity-10 transform -rotate-12 border-[6px] border-green-500 text-green-500 font-black px-6 py-3 rounded-2xl text-6xl tracking-[0.2em]">
-              {t.paid_stamp}
+              {it.paid_stamp}
             </div>
           )}
         </div>
@@ -91,7 +125,7 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
       {transaction.status === 'Voided' && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-50 select-none overflow-hidden">
           <div className="opacity-10 transform -rotate-12 border-[6px] border-red-500 text-red-500 font-black px-6 py-3 rounded-2xl text-6xl tracking-[0.2em]">
-            {t.void_stamp}
+            {it.void_stamp}
           </div>
         </div>
       )}
@@ -124,7 +158,7 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
         </div>
         <div className={`${isThermal ? 'w-full mt-2 pt-2 border-t border-dashed border-slate-300' : 'text-right pt-4'}`}>
           <h2 className={`${isThermal ? 'text-lg' : 'text-4xl'} font-black text-slate-900 uppercase tracking-tighter select-none leading-tight mb-1`}>
-            {isDelivery ? t.delivery_label : t.invoice_label}
+            {isDelivery ? it.delivery_label : it.invoice_label}
           </h2>
           <p className="font-mono text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">{transaction.id}</p>
         </div>
@@ -133,24 +167,37 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
       {/* Info Section - Customer on the LEFT */}
       <div className={`flex justify-between items-start mb-2 ${isThermal ? 'flex-col gap-4 text-left' : ''}`}>
         <div className="space-y-1 text-left flex-1">
-          <p className="uppercase text-[9px] font-black text-slate-300 tracking-[0.2em]">{t.to_label}</p>
+          <p className="uppercase text-[9px] font-black text-slate-300 tracking-[0.2em]">{it.to_label}</p>
           <p className={`${isThermal ? 'text-sm' : 'text-xl'} font-black text-slate-900 leading-none`}>{transaction.customerName || '-'}</p>
           <p className={`${isThermal ? 'text-[10px]' : 'text-base'} text-slate-500 font-medium tracking-tight`}>{transaction.customerPhone || '-'}</p>
         </div>
         
-        <div className={`${isThermal ? 'w-full' : 'text-right'} flex-shrink-0`}>
-          <div className="inline-grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[9px]">
-            <span className="font-black text-slate-300 uppercase text-right">{t.date_label}</span>
+        <div className={`${isThermal ? 'w-full' : 'flex flex-col items-end text-right'} flex-shrink-0`}>
+          <div className="inline-grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-[9px]">
+            <span className="font-black text-slate-300 uppercase text-right">{it.date_label}</span>
             <span className="font-black text-slate-900 text-left uppercase text-xs">
-                {new Date(transaction.date).toLocaleDateString(settings.language === 'id' ? 'id-ID' : 'en-US', { day: '2-digit', month: 'short', year: 'numeric' })}
+                {new Date(transaction.date).toLocaleDateString(invoiceLang === 'id' ? 'id-ID' : 'en-US', { day: '2-digit', month: 'short', year: 'numeric' })}
             </span>
             {settings.enableDelivery !== false && (
               <>
-                <span className="font-black text-slate-300 uppercase text-right">{t.via_label}</span>
+                <span className="font-black text-slate-300 uppercase text-right">{it.via_label}</span>
                 <span className="font-black text-slate-900 text-left uppercase text-xs">{transaction.expedition}</span>
               </>
             )}
           </div>
+          {headerWarranty && (
+            <div className={`mt-1 flex items-center gap-2 ${isThermal ? 'justify-start' : 'justify-end'} text-[9px]`}>
+              <span className="font-black text-slate-300 uppercase">{it.warranty_label || 'GARANSI:'}</span>
+              <span className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5 whitespace-nowrap">
+                <span>{formatWarrantyDuration(headerWarranty.duration, headerWarranty.unit, invoiceLang)}</span>
+                {headerWarranty.validUntil && (
+                  <span className="text-emerald-600 font-bold text-[9px] tracking-tight">
+                    ({it.warranty_until_label || 'BERLAKU S/D:'} {formatWarrantyDate(headerWarranty.validUntil, invoiceLang)})
+                  </span>
+                )}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -159,12 +206,12 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
         <thead>
           <tr>
             <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider w-8 ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>NO</th>
-            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-2 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{t.product_name}</th>
-            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{t.qty}</th>
-            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{t.sat}</th>
-            {isDelivery && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{t.delivery_info}</th>}
-            {!isDelivery && isLarge && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{t.price}</th>}
-            {!isDelivery && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{t.total}</th>}
+            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-2 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.product_name}</th>
+            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.qty}</th>
+            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.sat}</th>
+            {isDelivery && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.delivery_info}</th>}
+            {!isDelivery && isLarge && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.price}</th>}
+            {!isDelivery && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.total}</th>}
           </tr>
         </thead>
         <tbody>
@@ -179,6 +226,11 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
                 <td className={`pt-0.5 pb-2.5 px-1 text-center font-bold text-slate-400 ${borderClass}`}>{index + 1}</td>
                 <td className={`pt-0.5 pb-2.5 px-2 text-left ${borderClass}`}>
                   <p className="font-black text-slate-900 uppercase tracking-tight">{item.name}</p>
+                  {showWarrantyPerItem && item.id !== 'SHIPPING_FEE' && item.warrantyDuration && item.warrantyDuration > 0 && (
+                    <p className={`${isThermal ? 'text-[7px]' : 'text-[9px]'} font-bold text-emerald-700 mt-0.5 leading-tight tracking-tight uppercase`}>
+                      {it.warranty_label || 'GARANSI:'} {formatWarrantyDuration(item.warrantyDuration, item.warrantyUnit || 'day', invoiceLang)} • {it.warranty_start_label || 'MULAI:'} {formatWarrantyDate(transaction.date, invoiceLang)} {it.warranty_end_label || 'S/D:'} {formatWarrantyDate(item.warrantyValidUntil || calculateWarrantyExpiry(transaction.date, item.warrantyDuration, item.warrantyUnit || 'day'), invoiceLang)}
+                    </p>
+                  )}
                 </td>
                 <td className={`pt-0.5 pb-2.5 px-1 text-center font-black text-slate-900 ${borderClass}`}>{item.quantity}</td>
                 <td className={`pt-0.5 pb-2.5 px-1 text-center uppercase text-slate-400 font-bold text-[8px] ${borderClass}`}>{item.unit}</td>
@@ -208,35 +260,66 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
         <div className={`flex gap-6 mb-8 ${isThermal ? 'flex-col' : 'justify-between items-start'}`}>
           <div className="flex-1">
             <div className="bg-slate-50/50 p-4 rounded-xl border-2 border-dashed border-slate-200">
-              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2">{t.payment_label}</p>
+              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2">{it.payment_label}</p>
               <p className="text-[10px] italic leading-relaxed text-slate-600 font-bold whitespace-pre-wrap">{settings.bankInfo}</p>
             </div>
             <div className="mt-4 space-y-1">
-              <p className={`font-black text-slate-900 uppercase tracking-widest ${isThermal ? 'text-[9px]' : 'text-xs'}`}>{t.notes_label}</p>
+              <p className={`font-black text-slate-900 uppercase tracking-widest ${isThermal ? 'text-[9px]' : 'text-xs'}`}>{it.notes_label}</p>
               <p className="font-bold text-slate-800 text-[10px] italic">{settings.invoiceNotes}</p>
             </div>
           </div>
           
-          <div className={`${isThermal ? 'w-full' : 'w-64'} space-y-2 ${isThermal ? 'text-[9px]' : 'text-xs'}`}>
-            <div className="flex justify-between items-center text-slate-400 font-black uppercase tracking-widest mb-1">
-              <span>{t.subtotal}</span>
+          <div className={`${isThermal ? 'w-full' : 'w-72'} space-y-0.5 ${isThermal ? 'text-[9px]' : 'text-xs'}`}>
+            {/* Jumlah */}
+            <div className="flex justify-between items-center text-slate-500 font-bold uppercase tracking-wider">
+              <span>{it.total_items_label || 'Jumlah'}</span>
               <span>{formatCurrency(transaction.total)}</span>
             </div>
-            <div className="flex justify-between items-center text-emerald-500 font-black uppercase tracking-widest border-b border-dashed border-slate-200 pb-3 mt-1">
-              <span>{t.dp} / {t.payment}</span>
-              <span>-{formatCurrency(transaction.downPayment || 0)}</span>
-            </div>
+
+            {/* Total Diskon */}
             {transaction.discount !== undefined && transaction.discount > 0 && (
-               <div className="flex justify-between items-center text-amber-600 font-black uppercase tracking-widest border-b border-dashed border-slate-200 pb-3 mt-1">
-                 <span>{t.discount}</span>
-                 <span>-{formatCurrency(transaction.discount)}</span>
-               </div>
+              <div className="flex justify-between items-center text-amber-600 font-bold uppercase tracking-wider">
+                <span>{it.total_discount_label || it.discount || 'Total Diskon'}</span>
+                <span>-{formatCurrency(transaction.discount)}</span>
+              </div>
             )}
+
+            {/* Pajak */}
+            {((transaction.tax !== undefined && transaction.tax > 0) || (transaction.taxRate !== undefined && transaction.taxRate > 0)) && (
+              <div className="flex justify-between items-center text-blue-600 font-bold uppercase tracking-wider">
+                <span>{it.total_tax_label || 'Pajak'}{transaction.taxRate ? ` (${transaction.taxRate}%)` : ''}</span>
+                <span>+{formatCurrency(transaction.tax || 0)}</span>
+              </div>
+            )}
+
+            {/* Total Pembayaran (Total Barang - Diskon + Pajak) tanpa garis */}
+            <div className="flex justify-between items-center text-slate-900 font-black uppercase tracking-wider">
+              <span className={isThermal ? 'text-[10px]' : 'text-xs'}>{it.total_payment_label || 'Total Pembayaran'}</span>
+              <span className={isThermal ? 'text-xs' : 'text-sm'}>
+                {formatCurrency(transaction.total - (transaction.discount || 0) + (transaction.tax || 0))}
+              </span>
+            </div>
+
+            {/* DP / Pembayaran */}
+            <div className="flex justify-between items-center text-emerald-600 font-bold uppercase tracking-wider">
+              <span>{it.dp || 'DP / Pembayaran'}</span>
+              <span>{formatCurrency(transaction.downPayment || 0)}</span>
+            </div>
+
+            {/* Sisa Pembayaran */}
             {transaction.restPayment > 0 && (
-               <div className="flex justify-between items-center text-red-500 font-black uppercase tracking-widest border-b border-dashed border-slate-300 pb-3 mt-1">
-                 <span>{t.rest}</span>
-                 <span>{formatCurrency(transaction.restPayment || 0)}</span>
-               </div>
+              <div className="flex justify-between items-center text-red-600 font-black uppercase tracking-wider">
+                <span>{it.rest || 'Sisa Tagihan'}</span>
+                <span>{formatCurrency(transaction.restPayment || 0)}</span>
+              </div>
+            )}
+
+            {/* Kembalian */}
+            {(transaction.downPayment || 0) > (transaction.total - (transaction.discount || 0) + (transaction.tax || 0)) && (
+              <div className="flex justify-between items-center text-emerald-600 font-black uppercase tracking-wider">
+                <span>{it.change || 'Kembalian'}</span>
+                <span>{formatCurrency((transaction.downPayment || 0) - (transaction.total - (transaction.discount || 0) + (transaction.tax || 0)))}</span>
+              </div>
             )}
           </div>
         </div>
@@ -246,14 +329,14 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
         <div className="mb-8 grid grid-cols-2 gap-6">
            <div className="space-y-4">
               <div className="pt-2">
-                <p className={`font-black text-slate-900 uppercase tracking-widest ${isThermal ? 'text-[9px]' : 'text-xs'}`}>{t.notes_label || 'Catatan'}</p>
+                <p className={`font-black text-slate-900 uppercase tracking-widest ${isThermal ? 'text-[9px]' : 'text-xs'}`}>{it.notes_label || 'Catatan'}</p>
                 <p className="font-bold text-slate-800 text-[10px] italic whitespace-pre-wrap">{transaction.notes || '-'}</p>
               </div>
            </div>
            <div className="bg-slate-50/50 p-4 rounded-xl border-2 border-dashed border-slate-200">
-              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2">{t.attention_label}</p>
+              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2">{it.attention_label}</p>
               <ul className="text-[9px] italic leading-tight text-slate-600 font-bold space-y-1">
-                {settings.language === 'id' ? (
+                {invoiceLang === 'id' ? (
                   <>
                     <li>1. Surat Jalan ini merupakan bukti resmi penerimaan barang</li>
                     <li>2. Surat Jalan ini bukan bukti penjualan</li>
@@ -277,19 +360,19 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
         <div className="mt-8 flex justify-between text-center text-xs">
           <div className="w-40">
             <p className="font-black text-slate-800 uppercase tracking-widest mb-12">
-              {isDelivery ? t.recipient_label : t.regards_label}
+              {isDelivery ? it.recipient_label : it.regards_label}
             </p>
             <p className="text-slate-900 font-bold opacity-30">........................................</p>
           </div>
           {isDelivery && (
             <div className="w-40">
-              <p className="font-black text-slate-800 uppercase tracking-widest mb-12">{t.shipping_label}</p>
+              <p className="font-black text-slate-800 uppercase tracking-widest mb-12">{it.shipping_label}</p>
               <p className="text-slate-900 font-bold opacity-30">........................................</p>
             </div>
           )}
           <div className="w-40">
             <p className="font-black text-slate-800 uppercase tracking-widest mb-12">
-              {isDelivery ? t.regards_label : t.customer}
+              {isDelivery ? it.regards_label : it.customer}
             </p>
             <p className="text-slate-900 font-bold opacity-30">........................................</p>
           </div>
