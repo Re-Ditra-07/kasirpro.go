@@ -1,7 +1,7 @@
 {
   "appId": "com.kasirpro.elite",
   "productName": "KasirPro-Elite",
-  "copyright": "Copyright © 2026 BY: FAIZ_FAHMI_ID",
+  "copyright": "Copyright © 2026 BY: DITRA_STUDIO_ID",
   "directories": {
     "output": "dist-electron"
   },
@@ -27,7 +27,7 @@
         "arch": ["x64"]
       }
     ],
-    "legalTrademarks": "Packaging Engine BY: FAIZ_FAHMI_ID"
+    "legalTrademarks": "Packaging Engine BY: DITRA_STUDIO_ID"
   },
   "nsis": {
     "oneClick": false,

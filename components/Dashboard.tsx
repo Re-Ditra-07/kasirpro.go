@@ -149,9 +149,17 @@ const Dashboard: React.FC<DashboardProps> = ({ products, transactions, t, onNavi
                 margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
                 onClick={(state) => {
                   if (state) {
-                    const clickedDate = state.activeLabel || (state.activePayload && state.activePayload.length > 0 ? state.activePayload[0].payload.date : null);
+                    const idx =
+                      state.activeTooltipIndex !== undefined && state.activeTooltipIndex !== null
+                        ? Number(state.activeTooltipIndex)
+                        : -1;
+                    const clickedDate =
+                      state.activeLabel ||
+                      (!Number.isNaN(idx) && idx >= 0 && chartData[idx]
+                        ? chartData[idx].date
+                        : null);
                     if (clickedDate && onNavigateToHistory) {
-                      onNavigateToHistory(clickedDate);
+                      onNavigateToHistory(String(clickedDate));
                     }
                   }
                 }}

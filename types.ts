@@ -48,10 +48,19 @@ export interface StoreSettings {
   defaultWarrantyDuration?: number;
   defaultWarrantyUnit?: 'day' | 'week' | 'month' | 'year';
   appTheme?: AppTheme; // Tema tampilan antarmuka aplikasi
+  invoiceTheme?: InvoiceTheme; // Tema tampilan nota cetak / PDF / JPG
+  invoiceThemeColors?: InvoiceThemeColors; // Kustomisasi 1 atau 2 warna untuk tema Modern Color
   printerConfig?: PrinterConfig; // Pengaturan koneksi & driver printer
 }
 
 export type AppTheme = 'default' | 'classic' | 'professional' | 'dark' | 'ocean' | 'warm';
+export type InvoiceTheme = 'default' | 'modern' | 'minimal';
+
+export interface InvoiceThemeColors {
+  primary: string;
+  useDualColor: boolean;
+  secondary: string;
+}
 
 export type PrinterConnectionMode = 'browser' | 'qz' | 'webusb' | 'webserial' | 'webbluetooth';
 

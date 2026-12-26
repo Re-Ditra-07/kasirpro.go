@@ -1,8 +1,9 @@
 
 import React from 'react';
-import { Transaction, StoreSettings, PaperSize, InvoiceType } from '../types';
+import { Transaction, StoreSettings, PaperSize, InvoiceType, InvoiceTheme } from '../types';
 import { translations } from '../translations';
 import { formatWarrantyDuration, formatWarrantyDate, calculateWarrantyExpiry } from '../utils/warranty';
+import { normalizeInvoiceTheme, resolveModernPalette } from '../utils/invoiceThemes';
 
 interface PrintInvoiceProps {
   transaction: Transaction;
@@ -25,6 +26,12 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
 }) => {
   const invoiceLang = settings.invoiceLanguage || (settings.language === 'en' ? 'en' : 'id');
   const it = translations[invoiceLang] || t;
+  const activeTheme: InvoiceTheme = normalizeInvoiceTheme(settings.invoiceTheme);
+  const mp = resolveModernPalette(settings.invoiceThemeColors);
+
+  const isDefault = activeTheme === 'default';
+  const isModern = activeTheme === 'modern';
+  const isMinimal = activeTheme === 'minimal';
 
   const formatCurrency = (val: number) => 
     new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
@@ -73,10 +80,116 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
            `${actualWidth}mm`,
     minHeight: paperSize === 'A4' ? '148.5mm' : 
                paperSize === 'Custom' ? `${actualHeight}mm` : 'auto',
-    position: 'relative' as 'relative',
-    overflow: 'hidden' as 'hidden',
-    backgroundColor: 'white'
+    position: 'relative',
+    overflow: 'hidden',
+    backgroundColor: '#ffffff',
   };
+
+  // Explicit theme-specific inline style helpers (protected from Dark Mode overrides)
+  const headerWrapperStyle: React.CSSProperties | undefined = isDefault
+    ? undefined
+    : isThermal
+    ? {
+        borderBottom: isMinimal ? '1px solid #cbd5e1' : `2px solid ${mp.primary}`,
+        paddingBottom: '6px',
+        marginBottom: '8px',
+      }
+    : isModern
+    ? {
+        backgroundColor: mp.primarySoft,
+        borderRadius: '10px',
+        padding: '14px 18px',
+        border: `1px solid ${mp.primaryBorder}`,
+        marginBottom: '16px',
+      }
+    : {
+        borderBottom: '1px solid #cbd5e1',
+        paddingBottom: '14px',
+        marginBottom: '14px',
+      };
+
+  const thStyle: React.CSSProperties | undefined = isDefault
+    ? undefined
+    : isThermal
+    ? isMinimal
+      ? {
+          borderTop: '1px solid #0f172a',
+          borderBottom: '1px solid #0f172a',
+          color: '#334155',
+          backgroundColor: 'transparent',
+        }
+      : {
+          borderTop: `1.5px solid ${mp.primary}`,
+          borderBottom: `1.5px solid ${mp.primary}`,
+          color: mp.primary,
+          backgroundColor: mp.primarySoft,
+        }
+    : isMinimal
+    ? {
+        borderTop: '1px solid #0f172a',
+        borderBottom: '1px solid #0f172a',
+        color: '#334155',
+        backgroundColor: 'transparent',
+      }
+    : {
+        backgroundColor: mp.primary,
+        color: '#ffffff',
+        borderTop: `1px solid ${mp.primary}`,
+        borderBottom: `1px solid ${mp.primary}`,
+      };
+
+  const getRowBorderStyle = (isLastRow: boolean): React.CSSProperties | undefined => {
+    if (isDefault) return undefined;
+    if (isLastRow) {
+      return {
+        borderBottom: isMinimal ? '1px solid #0f172a' : `2px solid ${mp.secondary}`,
+      };
+    }
+    return {
+      borderBottom: `1px solid ${isModern ? mp.primaryBorder : '#e2e8f0'}`,
+    };
+  };
+
+  const infoBoxStyle: React.CSSProperties | undefined = isDefault
+    ? undefined
+    : isMinimal
+    ? {
+        backgroundColor: '#ffffff',
+        border: '1px solid #cbd5e1',
+        borderRadius: '8px',
+      }
+    : {
+        backgroundColor: mp.secondarySoft,
+        border: `1px solid ${mp.secondaryBorder}`,
+        borderLeft: `4px solid ${mp.secondary}`,
+        borderRadius: '8px',
+      };
+
+  const totalRowStyle: React.CSSProperties | undefined = isDefault
+    ? undefined
+    : isMinimal
+    ? {
+        backgroundColor: '#f8fafc',
+        borderTop: '1px solid #0f172a',
+        borderBottom: '1px solid #0f172a',
+        padding: '6px 8px',
+        marginTop: '4px',
+        marginBottom: '4px',
+        color: '#0f172a',
+      }
+    : {
+        backgroundColor: mp.secondarySoft,
+        color: mp.secondaryDark,
+        borderRadius: '8px',
+        padding: '7px 10px',
+        marginTop: '4px',
+        marginBottom: '4px',
+        border: `1px solid ${mp.secondaryBorder}`,
+      };
+
+  const tableBorderHeaderClass = isDefault
+    ? 'border-y-2 border-dashed border-slate-900'
+    : '';
 
   return (
     <div style={containerStyle} className={`invoice-paper text-black font-calibri leading-tight mx-auto border border-transparent ${isThermal ? 'p-1 text-[8px]' : 'p-8 text-sm'}`}>
@@ -131,43 +244,95 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
       )}
 
       {/* Header Section */}
-      <div className={`flex items-start justify-between mb-2 ${isThermal ? 'flex-col items-center text-center' : ''}`}>
+      <div
+        style={headerWrapperStyle}
+        className={`flex items-start justify-between ${isDefault ? 'mb-2' : ''} ${isThermal ? 'flex-col items-center text-center' : ''}`}
+      >
         <div className={`flex gap-4 ${isThermal ? 'flex-col items-center' : 'items-start'}`}>
           {!isThermal && (
-            <div className="w-16 h-16 overflow-hidden flex items-center justify-center">
+            <div className="w-16 h-16 overflow-hidden flex items-center justify-center shrink-0">
               {settings.logoUrl ? (
                   <img src={settings.logoUrl} alt="Logo" className="w-full h-full object-contain" />
               ) : (
                   <div className="w-full h-full flex items-center justify-center">
                     <svg width="100%" height="100%" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                      <circle cx="50" cy="50" r="48" fill="#1e293b"/>
+                      <circle cx="50" cy="50" r="48" fill={isModern ? mp.primary : '#1e293b'}/>
                       <rect x="25" y="40" width="50" height="40" rx="4" fill="white" stroke="#0f172a" strokeWidth="4"/>
                       <rect x="32" y="48" width="36" height="18" rx="2" fill="#cbd5e1"/>
                       <path d="M40 30V40H60V30H40Z" fill="white" stroke="#0f172a" strokeWidth="3"/>
-                      <path d="M65 45L75 55L92 32" stroke="#22c55e" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round"/>
+                      <path d="M65 45L75 55L92 32" stroke={isModern && mp.useDual ? mp.secondary : '#22c55e'} strokeWidth="10" strokeLinecap="round" strokeLinejoin="round"/>
                     </svg>
                   </div>
               )}
             </div>
           )}
           <div className={isThermal ? 'text-center' : 'text-left'}>
-            <h1 className={`${isThermal ? 'text-[12px]' : 'text-2xl'} font-black uppercase tracking-tighter leading-none mb-1 text-slate-900`}>{settings.name}</h1>
-            <p className={`${isThermal ? 'text-[7px]' : 'text-[10px]'} text-slate-600 italic mb-0.5`}>{settings.address}</p>
-            <p className={`${isThermal ? 'text-[8px]' : 'text-xs'} font-bold text-slate-800`}>WA: {settings.phone}</p>
+            <h1
+              style={isModern ? { color: mp.primaryDark } : undefined}
+              className={`${isThermal ? 'text-[12px]' : 'text-2xl'} font-black uppercase tracking-tighter leading-none mb-1 text-slate-900`}
+            >
+              {settings.name}
+            </h1>
+            <p className={`${isThermal ? 'text-[7px]' : 'text-[10px]'} text-slate-600 italic mb-0.5`}>
+              {settings.address}
+            </p>
+            <p className={`${isThermal ? 'text-[8px]' : 'text-xs'} font-bold text-slate-800`}>
+              WA: {settings.phone}
+            </p>
           </div>
         </div>
-        <div className={`${isThermal ? 'w-full mt-2 pt-2 border-t border-dashed border-slate-300' : 'text-right pt-4'}`}>
-          <h2 className={`${isThermal ? 'text-lg' : 'text-4xl'} font-black text-slate-900 uppercase tracking-tighter select-none leading-tight mb-1`}>
+        <div className={`${isThermal ? 'w-full mt-2 pt-2 border-t border-dashed border-slate-300' : `text-right ${isDefault ? 'pt-4' : 'pt-1'}`}`}>
+          <h2
+            style={
+              isDefault
+                ? undefined
+                : isThermal && isModern
+                ? {
+                    backgroundColor: mp.primary,
+                    color: '#ffffff',
+                    padding: '2px 8px',
+                    borderRadius: '4px',
+                    display: 'inline-block',
+                  }
+                : isModern
+                ? { color: mp.primary }
+                : { color: '#334155' }
+            }
+            className={`${
+              isThermal ? 'text-lg' : isMinimal ? 'text-3xl tracking-widest' : 'text-4xl tracking-tighter'
+            } font-black text-slate-900 uppercase select-none leading-tight mb-1`}
+          >
             {isDelivery ? it.delivery_label : it.invoice_label}
           </h2>
-          <p className="font-mono text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">{transaction.id}</p>
+          <p
+            style={
+              isModern
+                ? {
+                    color: mp.secondary,
+                    backgroundColor: '#ffffff',
+                    border: `1px solid ${mp.secondaryBorder}`,
+                    padding: '1px 8px',
+                    borderRadius: '9999px',
+                    display: 'inline-block',
+                  }
+                : undefined
+            }
+            className="font-mono text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1"
+          >
+            {transaction.id}
+          </p>
         </div>
       </div>
 
       {/* Info Section - Customer on the LEFT */}
-      <div className={`flex justify-between items-start mb-2 ${isThermal ? 'flex-col gap-4 text-left' : ''}`}>
+      <div className={`flex justify-between items-start ${isDefault ? 'mb-2' : 'mb-3'} ${isThermal ? 'flex-col gap-4 text-left' : ''}`}>
         <div className="space-y-1 text-left flex-1">
-          <p className="uppercase text-[9px] font-black text-slate-300 tracking-[0.2em]">{it.to_label}</p>
+          <p
+            style={isModern ? { color: mp.secondary } : undefined}
+            className="uppercase text-[9px] font-black text-slate-300 tracking-[0.2em]"
+          >
+            {it.to_label}
+          </p>
           <p className={`${isThermal ? 'text-sm' : 'text-xl'} font-black text-slate-900 leading-none`}>{transaction.customerName || '-'}</p>
           <p className={`${isThermal ? 'text-[10px]' : 'text-base'} text-slate-500 font-medium tracking-tight`}>{transaction.customerPhone || '-'}</p>
         </div>
@@ -205,26 +370,32 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
       <table className="w-full border-collapse mb-6">
         <thead>
           <tr>
-            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider w-8 ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>NO</th>
-            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-2 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.product_name}</th>
-            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.qty}</th>
-            <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.sat}</th>
-            {isDelivery && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.delivery_info}</th>}
-            {!isDelivery && isLarge && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.price}</th>}
-            {!isDelivery && <th className={`border-y-2 border-dashed border-slate-900 pt-1 pb-2.5 px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.total}</th>}
+            <th style={thStyle} className={`${tableBorderHeaderClass} ${isDefault ? 'pt-1 pb-2.5' : 'py-2'} px-1 text-center font-black uppercase tracking-wider w-8 ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>NO</th>
+            <th style={thStyle} className={`${tableBorderHeaderClass} ${isDefault ? 'pt-1 pb-2.5' : 'py-2'} px-2 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.product_name}</th>
+            <th style={thStyle} className={`${tableBorderHeaderClass} ${isDefault ? 'pt-1 pb-2.5' : 'py-2'} px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.qty}</th>
+            <th style={thStyle} className={`${tableBorderHeaderClass} ${isDefault ? 'pt-1 pb-2.5' : 'py-2'} px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.sat}</th>
+            {isDelivery && <th style={thStyle} className={`${tableBorderHeaderClass} ${isDefault ? 'pt-1 pb-2.5' : 'py-2'} px-1 text-center font-black uppercase tracking-wider ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.delivery_info}</th>}
+            {!isDelivery && isLarge && <th style={thStyle} className={`${tableBorderHeaderClass} ${isDefault ? 'pt-1 pb-2.5' : 'py-2'} px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.price}</th>}
+            {!isDelivery && <th style={thStyle} className={`${tableBorderHeaderClass} ${isDefault ? 'pt-1 pb-2.5' : 'py-2'} px-1 text-center font-black uppercase ${isThermal ? 'text-[10px]' : 'text-[13px]'}`}>{it.total}</th>}
           </tr>
         </thead>
         <tbody>
           {transaction.items.map((item, index) => {
             const isLastRow = index === transaction.items.length - 1;
-            const borderClass = isLastRow ? 'border-b-2 border-dashed border-slate-900' : '';
+            const borderClass = isDefault && isLastRow ? 'border-b-2 border-dashed border-slate-900' : '';
+            const rowBorderStyle = getRowBorderStyle(isLastRow);
+            const zebraBg = isModern && !isThermal && index % 2 === 1
+              ? { backgroundColor: mp.zebraBg }
+              : undefined;
+            const cellStyle = { ...rowBorderStyle, ...zebraBg };
+
             return (
               <tr 
                 key={item.id} 
                 className={`${isThermal ? 'text-[9px]' : 'text-xs'} align-top`}
               >
-                <td className={`pt-0.5 pb-2.5 px-1 text-center font-bold text-slate-400 ${borderClass}`}>{index + 1}</td>
-                <td className={`pt-0.5 pb-2.5 px-2 text-left ${borderClass}`}>
+                <td style={cellStyle} className={`${isDefault ? 'pt-0.5 pb-2.5' : 'py-2'} px-1 text-center font-bold text-slate-400 ${borderClass}`}>{index + 1}</td>
+                <td style={cellStyle} className={`${isDefault ? 'pt-0.5 pb-2.5' : 'py-2'} px-2 text-left ${borderClass}`}>
                   <p className="font-black text-slate-900 uppercase tracking-tight">{item.name}</p>
                   {showWarrantyPerItem && item.id !== 'SHIPPING_FEE' && item.warrantyDuration && item.warrantyDuration > 0 && (
                     <p className={`${isThermal ? 'text-[7px]' : 'text-[9px]'} font-bold text-emerald-700 mt-0.5 leading-tight tracking-tight uppercase`}>
@@ -232,20 +403,20 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
                     </p>
                   )}
                 </td>
-                <td className={`pt-0.5 pb-2.5 px-1 text-center font-black text-slate-900 ${borderClass}`}>{item.quantity}</td>
-                <td className={`pt-0.5 pb-2.5 px-1 text-center uppercase text-slate-400 font-bold text-[8px] ${borderClass}`}>{item.unit}</td>
+                <td style={cellStyle} className={`${isDefault ? 'pt-0.5 pb-2.5' : 'py-2'} px-1 text-center font-black text-slate-900 ${borderClass}`}>{item.quantity}</td>
+                <td style={cellStyle} className={`${isDefault ? 'pt-0.5 pb-2.5' : 'py-2'} px-1 text-center uppercase text-slate-400 font-bold text-[8px] ${borderClass}`}>{item.unit}</td>
                 {isDelivery && (
-                  <td className={`pt-0.5 pb-2.5 px-1 text-center text-slate-700 font-bold text-[9px] uppercase leading-tight max-w-[120px] ${borderClass}`}>
+                  <td style={cellStyle} className={`${isDefault ? 'pt-0.5 pb-2.5' : 'py-2'} px-1 text-center text-slate-700 font-bold text-[9px] uppercase leading-tight max-w-[120px] ${borderClass}`}>
                     {index === 0 ? (transaction.deliveryInfo || '-') : '-'}
                   </td>
                 )}
                 {!isDelivery && isLarge && (
-                  <td className={`pt-0.5 pb-2.5 px-1 text-center text-slate-500 font-medium ${borderClass}`}>
+                  <td style={cellStyle} className={`${isDefault ? 'pt-0.5 pb-2.5' : 'py-2'} px-1 text-center text-slate-500 font-medium ${borderClass}`}>
                     {formatCurrency(item.price)}
                   </td>
                 )}
                 {!isDelivery && (
-                  <td className={`pt-0.5 pb-2.5 px-1 text-center font-black text-slate-900 ${borderClass}`}>
+                  <td style={cellStyle} className={`${isDefault ? 'pt-0.5 pb-2.5' : 'py-2'} px-1 text-center font-black text-slate-900 ${borderClass}`}>
                     {formatCurrency(item.price * item.quantity)}
                   </td>
                 )}
@@ -259,8 +430,16 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
       {!isDelivery && (
         <div className={`flex gap-6 mb-8 ${isThermal ? 'flex-col' : 'justify-between items-start'}`}>
           <div className="flex-1">
-            <div className="bg-slate-50/50 p-4 rounded-xl border-2 border-dashed border-slate-200">
-              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2">{it.payment_label}</p>
+            <div
+              style={infoBoxStyle}
+              className={isDefault ? 'bg-slate-50/50 p-4 rounded-xl border-2 border-dashed border-slate-200' : 'p-4'}
+            >
+              <p
+                style={isModern ? { color: mp.secondary } : undefined}
+                className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2"
+              >
+                {it.payment_label}
+              </p>
               <p className="text-[10px] italic leading-relaxed text-slate-600 font-bold whitespace-pre-wrap">{settings.bankInfo}</p>
             </div>
             <div className="mt-4 space-y-1">
@@ -292,8 +471,11 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
               </div>
             )}
 
-            {/* Total Pembayaran (Total Barang - Diskon + Pajak) tanpa garis */}
-            <div className="flex justify-between items-center text-slate-900 font-black uppercase tracking-wider">
+            {/* Total Pembayaran */}
+            <div
+              style={totalRowStyle}
+              className={`flex justify-between items-center font-black uppercase tracking-wider ${isDefault ? 'text-slate-900' : ''}`}
+            >
               <span className={isThermal ? 'text-[10px]' : 'text-xs'}>{it.total_payment_label || 'Total Pembayaran'}</span>
               <span className={isThermal ? 'text-xs' : 'text-sm'}>
                 {formatCurrency(transaction.total - (transaction.discount || 0) + (transaction.tax || 0))}
@@ -333,8 +515,16 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
                 <p className="font-bold text-slate-800 text-[10px] italic whitespace-pre-wrap">{transaction.notes || '-'}</p>
               </div>
            </div>
-           <div className="bg-slate-50/50 p-4 rounded-xl border-2 border-dashed border-slate-200">
-              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2">{it.attention_label}</p>
+           <div
+              style={infoBoxStyle}
+              className={isDefault ? 'bg-slate-50/50 p-4 rounded-xl border-2 border-dashed border-slate-200' : 'p-4'}
+           >
+              <p
+                style={isModern ? { color: mp.secondary } : undefined}
+                className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-300 mb-2"
+              >
+                {it.attention_label}
+              </p>
               <ul className="text-[9px] italic leading-tight text-slate-600 font-bold space-y-1">
                 {invoiceLang === 'id' ? (
                   <>
@@ -354,33 +544,52 @@ const PrintInvoice: React.FC<PrintInvoiceProps> = ({
         </div>
       )}
 
-
-
       {!isThermal && (
         <div className="mt-8 flex justify-between text-center text-xs">
           <div className="w-40">
             <p className="font-black text-slate-800 uppercase tracking-widest mb-12">
               {isDelivery ? it.recipient_label : it.regards_label}
             </p>
-            <p className="text-slate-900 font-bold opacity-30">........................................</p>
+            <p
+              style={!isDefault ? { borderTop: `1px solid ${isModern ? mp.primaryBorder : '#cbd5e1'}`, paddingTop: '2px', opacity: 1 } : undefined}
+              className="text-slate-900 font-bold opacity-30"
+            >
+              {isDefault ? '........................................' : ''}
+            </p>
           </div>
           {isDelivery && (
             <div className="w-40">
               <p className="font-black text-slate-800 uppercase tracking-widest mb-12">{it.shipping_label}</p>
-              <p className="text-slate-900 font-bold opacity-30">........................................</p>
+              <p
+                style={!isDefault ? { borderTop: `1px solid ${isModern ? mp.primaryBorder : '#cbd5e1'}`, paddingTop: '2px', opacity: 1 } : undefined}
+                className="text-slate-900 font-bold opacity-30"
+              >
+                {isDefault ? '........................................' : ''}
+              </p>
             </div>
           )}
           <div className="w-40">
             <p className="font-black text-slate-800 uppercase tracking-widest mb-12">
               {isDelivery ? it.regards_label : it.customer}
             </p>
-            <p className="text-slate-900 font-bold opacity-30">........................................</p>
+            <p
+              style={!isDefault ? { borderTop: `1px solid ${isModern ? mp.primaryBorder : '#cbd5e1'}`, paddingTop: '2px', opacity: 1 } : undefined}
+              className="text-slate-900 font-bold opacity-30"
+            >
+              {isDefault ? '........................................' : ''}
+            </p>
           </div>
         </div>
       )}
 
-      <div className="mt-4 text-center opacity-40">
-        <p className="text-[9px] text-slate-400 font-black uppercase tracking-[0.5em] leading-none">
+      <div
+        style={!isDefault && !isThermal ? { borderTop: `1px solid ${isModern ? mp.primaryBorder : '#cbd5e1'}`, paddingTop: '10px', opacity: 0.8 } : undefined}
+        className="mt-4 text-center opacity-40"
+      >
+        <p
+          style={isModern ? { color: mp.secondary } : undefined}
+          className="text-[9px] text-slate-400 font-black uppercase tracking-[0.5em] leading-none"
+        >
           {settings.slogan}
         </p>
       </div>

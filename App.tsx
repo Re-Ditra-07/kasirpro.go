@@ -147,6 +147,12 @@ const App: React.FC = () => {
       defaultWarrantyDuration: 0,
       defaultWarrantyUnit: 'day',
       appTheme: 'default',
+      invoiceTheme: 'default',
+      invoiceThemeColors: {
+        primary: '#1d4ed8',
+        useDualColor: false,
+        secondary: '#0d9488'
+      },
       printerConfig: {
         mode: 'browser',
         autoPrintDirect: true,

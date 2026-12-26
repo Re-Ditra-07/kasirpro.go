@@ -20,6 +20,13 @@ import {
   Check
 } from 'lucide-react';
 import { APP_THEMES } from '../utils/themes';
+import {
+  DEFAULT_MODERN_COLORS,
+  INVOICE_THEMES,
+  MODERN_COLOR_PRESETS,
+  normalizeInvoiceTheme,
+  resolveModernPalette,
+} from '../utils/invoiceThemes';
 import PrinterSettingsSection from './PrinterSettingsSection';
 
 interface SettingsProps {
@@ -675,7 +682,264 @@ const Settings: React.FC<SettingsProps> = ({
           </div>
         </section>
 
-        {/* Seksi 6: Ukuran Tampilan & Zoom Antarmuka */}
+        {/* Seksi 6: Tema Tampilan Nota */}
+        <section className="border-t pt-5 space-y-4">
+          <div>
+            <h3 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+              <FileText className="w-4 h-4 text-blue-600 shrink-0" /> Tema Tampilan Nota
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Pilih desain nota untuk pratinjau, cetak printer, PDF, dan JPG. Desain nota bawaan tetap tersedia sebagai default. Tema <strong>Modern Color</strong> mendukung 1 atau 2 warna pilihan Anda.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {INVOICE_THEMES.map((theme) => {
+              const currentInvoiceTheme = normalizeInvoiceTheme(settings.invoiceTheme);
+              const isActive = currentInvoiceTheme === theme.id;
+              const modernColors = settings.invoiceThemeColors || DEFAULT_MODERN_COLORS;
+              const mp = resolveModernPalette(modernColors);
+              const isModernCard = theme.id === 'modern';
+              const p = isModernCard
+                ? {
+                    headerBg: mp.primarySoft,
+                    headerText: mp.primaryDark,
+                    accent: mp.primary,
+                    accentSoft: mp.secondarySoft,
+                    tableHeaderBg: mp.primary,
+                    border: mp.secondaryBorder,
+                    totalBg: mp.secondarySoft,
+                    dashed: false,
+                  }
+                : theme.preview;
+
+              return (
+                <button
+                  key={theme.id}
+                  type="button"
+                  onClick={() => {
+                    setSettings(prev => ({ ...prev, invoiceTheme: theme.id }));
+                    onAddActivityLog(
+                      'Ubah Tema Nota',
+                      `Administrator mengubah tema tampilan nota menjadi "${theme.name}" (${theme.badge}).`,
+                      'system'
+                    );
+                  }}
+                  className={`group text-left rounded-2xl p-3 border-2 transition-all active:scale-[0.98] ${
+                    isActive
+                      ? 'border-blue-600 bg-blue-50/70 shadow-sm'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  {/* Mini Invoice Paper Swatch (always white paper) */}
+                  <div
+                    className="theme-swatch rounded-xl overflow-hidden border h-24 p-2 flex flex-col justify-between mb-2.5"
+                    style={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#cbd5e1',
+                    }}
+                  >
+                    {/* Mini Kop / Header */}
+                    <div
+                      className="rounded px-1.5 py-1 flex items-center justify-between"
+                      style={{
+                        backgroundColor: p.headerBg,
+                        borderBottom:
+                          theme.id === 'minimal' || theme.id === 'default'
+                            ? `1px ${p.dashed ? 'dashed' : 'solid'} ${p.border}`
+                            : undefined,
+                      }}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="h-1.5 w-12 rounded" style={{ backgroundColor: p.headerText }} />
+                        <div className="h-1 w-8 rounded opacity-45" style={{ backgroundColor: p.headerText }} />
+                      </div>
+                      <div
+                        className="h-2 w-7 rounded-sm"
+                        style={{ backgroundColor: isModernCard ? mp.secondary : p.accent }}
+                      />
+                    </div>
+
+                    {/* Mini Table */}
+                    <div className="space-y-1 my-1">
+                      <div
+                        className="h-2 rounded-sm w-full"
+                        style={{
+                          backgroundColor: p.tableHeaderBg === 'transparent' ? '#f8fafc' : p.tableHeaderBg,
+                          borderTop:
+                            p.tableHeaderBg === 'transparent'
+                              ? `1px ${p.dashed ? 'dashed' : 'solid'} ${p.border}`
+                              : undefined,
+                          borderBottom:
+                            p.tableHeaderBg === 'transparent'
+                              ? `1px ${p.dashed ? 'dashed' : 'solid'} ${p.border}`
+                              : undefined,
+                        }}
+                      />
+                      <div className="h-1 w-full bg-slate-200 rounded" />
+                      <div className="h-1 w-5/6 bg-slate-200 rounded" />
+                    </div>
+
+                    {/* Mini Total Row */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div
+                        className="h-3 flex-1 rounded-sm"
+                        style={{
+                          backgroundColor: p.accentSoft,
+                          border: `1px ${p.dashed ? 'dashed' : 'solid'} ${p.border}`,
+                        }}
+                      />
+                      <div
+                        className="h-3 w-12 rounded-sm"
+                        style={{
+                          backgroundColor: p.totalBg === 'transparent' ? '#e2e8f0' : p.totalBg,
+                          border: p.totalBg === 'transparent' ? 'none' : `1px solid ${p.border}`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Label & Status */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-black text-slate-800">{theme.name}</span>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 uppercase tracking-wide">
+                          {theme.badge}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-1 leading-snug">{theme.subtitle}</p>
+                    </div>
+                    {isActive && (
+                      <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Kustomisasi Warna untuk Tema Modern Color */}
+          {normalizeInvoiceTheme(settings.invoiceTheme) === 'modern' && (() => {
+            const colors = settings.invoiceThemeColors || DEFAULT_MODERN_COLORS;
+            const updateColors = (patch: Partial<typeof colors>) => {
+              setSettings(prev => ({
+                ...prev,
+                invoiceThemeColors: {
+                  ...DEFAULT_MODERN_COLORS,
+                  ...(prev.invoiceThemeColors || {}),
+                  ...patch,
+                },
+              }));
+            };
+            return (
+              <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100 space-y-4 animate-in fade-in duration-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-black text-slate-800">Pengaturan Warna Modern Color</h4>
+                    <p className="text-[10px] text-slate-500">
+                      Pilih mode 1 warna (senada) atau 2 warna (kombinasi warna utama & aksen kedua).
+                    </p>
+                  </div>
+                  <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200 gap-1 w-fit">
+                    <button
+                      type="button"
+                      onClick={() => updateColors({ useDualColor: false })}
+                      className={`px-3 py-1 rounded-lg text-[10px] font-black transition-all ${
+                        !colors.useDualColor ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      1 Warna
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateColors({ useDualColor: true })}
+                      className={`px-3 py-1 rounded-lg text-[10px] font-black transition-all ${
+                        colors.useDualColor ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      2 Warna
+                    </button>
+                  </div>
+                </div>
+
+                {/* Color Pickers */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex items-center gap-3 bg-white p-3 rounded-xl border border-slate-200">
+                    <input
+                      type="color"
+                      value={colors.primary}
+                      onChange={(e) => updateColors({ primary: e.target.value })}
+                      className="w-10 h-10 rounded-lg border border-slate-200 cursor-pointer shrink-0 p-0.5 bg-white"
+                      aria-label="Pilih Warna Utama Nota"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Warna Utama</p>
+                      <p className="text-xs font-mono font-bold text-slate-800 uppercase">{colors.primary}</p>
+                      <p className="text-[9px] text-slate-400">Header nota, judul & header tabel</p>
+                    </div>
+                  </div>
+
+                  {colors.useDualColor && (
+                    <div className="flex items-center gap-3 bg-white p-3 rounded-xl border border-slate-200">
+                      <input
+                        type="color"
+                        value={colors.secondary}
+                        onChange={(e) => updateColors({ secondary: e.target.value })}
+                        className="w-10 h-10 rounded-lg border border-slate-200 cursor-pointer shrink-0 p-0.5 bg-white"
+                        aria-label="Pilih Warna Kedua Nota"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Warna Kedua (Aksen)</p>
+                        <p className="text-xs font-mono font-bold text-slate-800 uppercase">{colors.secondary}</p>
+                        <p className="text-[9px] text-slate-400">Kotak total, info bayar & nomor nota</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Preset Cepat */}
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Preset Warna Cepat</p>
+                  <div className="flex flex-wrap gap-2">
+                    {MODERN_COLOR_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          updateColors({
+                            primary: preset.primary,
+                            useDualColor: Boolean(preset.secondary),
+                            secondary: preset.secondary || colors.secondary,
+                          })
+                        }
+                        className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-bold text-slate-700 inline-flex items-center gap-1.5 transition-all"
+                      >
+                        <span className="inline-flex items-center -space-x-1">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-white shadow-sm"
+                            style={{ backgroundColor: preset.primary }}
+                          />
+                          {preset.secondary && (
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-white shadow-sm"
+                              style={{ backgroundColor: preset.secondary }}
+                            />
+                          )}
+                        </span>
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </section>
+
+        {/* Seksi 7: Ukuran Tampilan & Zoom Antarmuka */}
         <section className="border-t pt-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>

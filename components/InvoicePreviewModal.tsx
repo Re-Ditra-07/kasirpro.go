@@ -4,8 +4,10 @@ import { Transaction, StoreSettings, PaperSize, InvoiceType } from '../types';
 import PrintInvoice from './PrintInvoice';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { Save, Loader2, FileText, Printer, Globe, ZoomIn, ZoomOut, Maximize2, Image as ImageIcon, AlertCircle } from 'lucide-react';
+import { Save, Loader2, FileText, Printer, Globe, ZoomIn, ZoomOut, Maximize2, Image as ImageIcon, AlertCircle, Palette } from 'lucide-react';
 import { formatPrinterError, getActivePrinterLabel, printTransactionDirect } from '../utils/printer';
+import { DEFAULT_MODERN_COLORS, INVOICE_THEMES, normalizeInvoiceTheme } from '../utils/invoiceThemes';
+import { InvoiceTheme } from '../types';
 
 interface InvoicePreviewModalProps {
   isOpen: boolean;
@@ -319,6 +321,71 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                   {s.label}
                 </button>
               ))}
+            </div>
+
+            {/* Pilihan Tema Nota & Warna Kustom */}
+            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+              <Palette className="w-3.5 h-3.5 text-blue-600 ml-1 shrink-0" />
+              <select
+                value={normalizeInvoiceTheme(settings.invoiceTheme)}
+                onChange={(e) => setSettings(prev => ({ ...prev, invoiceTheme: e.target.value as InvoiceTheme }))}
+                aria-label="Pilih Tema Nota"
+                className="bg-white text-slate-700 text-[9px] sm:text-[10px] font-black rounded-lg px-2 py-1 border border-slate-200 outline-none cursor-pointer"
+              >
+                {INVOICE_THEMES.map((theme) => (
+                  <option key={theme.id} value={theme.id}>
+                    {theme.name}
+                  </option>
+                ))}
+              </select>
+
+              {normalizeInvoiceTheme(settings.invoiceTheme) === 'modern' && (() => {
+                const colors = settings.invoiceThemeColors || DEFAULT_MODERN_COLORS;
+                const updateColors = (patch: Partial<typeof colors>) => {
+                  setSettings(prev => ({
+                    ...prev,
+                    invoiceThemeColors: {
+                      ...DEFAULT_MODERN_COLORS,
+                      ...(prev.invoiceThemeColors || {}),
+                      ...patch,
+                    },
+                  }));
+                };
+                return (
+                  <div className="flex items-center gap-1 pl-1 border-l border-slate-200">
+                    <input
+                      type="color"
+                      value={colors.primary}
+                      onChange={(e) => updateColors({ primary: e.target.value })}
+                      title="Warna Utama"
+                      aria-label="Warna Utama"
+                      className="w-5 h-5 rounded border border-slate-200 cursor-pointer p-0 bg-white shrink-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateColors({ useDualColor: !colors.useDualColor })}
+                      title={colors.useDualColor ? 'Mode 2 Warna aktif (klik untuk 1 Warna)' : 'Mode 1 Warna aktif (klik untuk 2 Warna)'}
+                      className={`px-1.5 py-0.5 rounded text-[8px] font-black transition-all whitespace-nowrap ${
+                        colors.useDualColor
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-600 border border-slate-200'
+                      }`}
+                    >
+                      {colors.useDualColor ? '2W' : '1W'}
+                    </button>
+                    {colors.useDualColor && (
+                      <input
+                        type="color"
+                        value={colors.secondary}
+                        onChange={(e) => updateColors({ secondary: e.target.value })}
+                        title="Warna Kedua (Aksen)"
+                        aria-label="Warna Kedua"
+                        className="w-5 h-5 rounded border border-slate-200 cursor-pointer p-0 bg-white shrink-0"
+                      />
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Bahasa Nota Switch ID / EN */}
