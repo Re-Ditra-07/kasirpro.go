@@ -40,10 +40,17 @@ export interface StoreSettings {
   enableDelivery?: boolean;
   enableTax?: boolean;
   taxRate?: number;
+  enableDeposit?: boolean;
   enableEditStockPassword?: boolean;
   editStockPassword?: string;
-  displayScale?: number; // Skala ukuran tampilan aplikasi (persen: 85, 100, 110, 120)
-  previewZoom?: number; // Default zoom tampilan pratinjau nota (persen)
+  enableDeleteStockPassword?: boolean;
+  showInventoryToCashier?: boolean;
+  showSalesTrafficToCashier?: boolean;
+  displayScale?: number; // Skala ukuran tampilan aplikasi (persen: 1 - 150)
+  previewZoom?: number; // Zoom tampilan pratinjau nota (persen: 1 - 150)
+  paperSize?: PaperSize; // Ukuran kertas nota cetak / PDF / JPG
+  paperOrientation?: PaperOrientation; // Orientasi kertas (portrait / landscape)
+  paperFullPage?: boolean; // Mode ukuran penuh A4/A5 portrait (true = full kertas normal, false = ikuti isi nota)
   enableWarranty?: boolean; // Fitur Garansi aktif secara default
   defaultWarrantyDuration?: number;
   defaultWarrantyUnit?: 'day' | 'week' | 'month' | 'year';
@@ -52,6 +59,8 @@ export interface StoreSettings {
   invoiceThemeColors?: InvoiceThemeColors; // Kustomisasi 1 atau 2 warna untuk tema Modern Color
   printerConfig?: PrinterConfig; // Pengaturan koneksi & driver printer
 }
+
+export type PaperOrientation = 'portrait' | 'landscape';
 
 export type AppTheme = 'default' | 'classic' | 'professional' | 'dark' | 'ocean' | 'warm';
 export type InvoiceTheme = 'default' | 'modern' | 'minimal';
@@ -62,7 +71,7 @@ export interface InvoiceThemeColors {
   secondary: string;
 }
 
-export type PrinterConnectionMode = 'browser' | 'desktop' | 'qz' | 'webusb' | 'webserial' | 'webbluetooth';
+export type PrinterConnectionMode = 'browser' | 'desktop' | 'webusb' | 'webbluetooth';
 
 export interface PrinterConfig {
   mode: PrinterConnectionMode;
@@ -71,7 +80,6 @@ export interface PrinterConfig {
   usbDeviceName?: string;
   usbVendorId?: number;
   usbProductId?: number;
-  serialBaudRate?: number;
   bluetoothDeviceName?: string;
   thermalWidth?: 58 | 80;
   autoCut?: boolean;
@@ -98,6 +106,24 @@ export interface Transaction {
   warrantyDuration?: number;
   warrantyUnit?: 'day' | 'week' | 'month' | 'year';
   warrantyValidUntil?: string; // YYYY-MM-DD
+  // Fitur Refund & Deposit Pelanggan
+  isRefund?: boolean;
+  refundSourceId?: string;
+  refundMethod?: 'cash' | 'deposit';
+  refundReason?: string;
+  refundFee?: number;
+  depositCode?: string;
+  depositInitialAmount?: number;
+  depositRemainingAmount?: number;
+  depositUsages?: Array<{
+    txId: string;
+    date: string;
+    amount: number;
+    customerName: string;
+  }>;
+  depositUsedCode?: string;
+  depositUsedAmount?: number;
+  depositRefundTxId?: string;
 }
 
 export interface ActivityLog {

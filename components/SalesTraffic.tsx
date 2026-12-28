@@ -7,6 +7,7 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer 
 } from 'recharts';
 import { TrendingUp, Calendar, Banknote, Tag, Gem } from 'lucide-react';
+import { getShippingCostPrice, isShippingFeeItem } from '../utils/shipping';
 
 interface SalesTrafficProps {
   products: Product[];
@@ -45,7 +46,11 @@ const SalesTraffic: React.FC<SalesTrafficProps> = ({ products, transactions, t, 
   });
 
   // Calculate cost price for a line item
-  const getItemCostPrice = (item: any) => {
+  const getItemCostPrice = (item: any, txExpedition?: string) => {
+    if (isShippingFeeItem(item)) {
+      const exp = txExpedition || item.supplier || '';
+      return getShippingCostPrice(exp, Number(item.price || 0));
+    }
     if (item.costPrice !== undefined && item.costPrice !== null && !isNaN(Number(item.costPrice))) {
       return Number(item.costPrice);
     }
@@ -79,6 +84,9 @@ const SalesTraffic: React.FC<SalesTrafficProps> = ({ products, transactions, t, 
 
     let totalRevenue = 0;
     let totalCost = 0;
+    const activeNonVoidedIds = new Set(
+      transactions.filter(t => t.status !== 'Voided').map(t => String(t.id).trim())
+    );
 
     // Aggregate transactions belonging to the selected month
     validTransactions.forEach(tx => {
@@ -88,14 +96,27 @@ const SalesTraffic: React.FC<SalesTrafficProps> = ({ products, transactions, t, 
           dailyMap[dayStr] = { date: dayStr, revenue: 0, modal: 0, profit: 0, txCount: 0 };
         }
 
-        const rev = tx.total - (tx.discount || 0) + (tx.tax || 0);
-        const cost = tx.items.reduce((sum, item) => sum + (getItemCostPrice(item) * item.quantity), 0);
+        const costRaw = tx.items.reduce((sum, item) => sum + (getItemCostPrice(item, tx.expedition) * item.quantity), 0);
+        let rev = 0;
+        let cost = 0;
+
+        if (tx.isRefund) {
+          const sourceStillExists = Boolean(tx.refundSourceId && activeNonVoidedIds.has(String(tx.refundSourceId).trim()));
+          const netRefund = Math.max(0, tx.total - (tx.refundFee || 0) - (tx.discount || 0) + (tx.tax || 0));
+          rev = sourceStillExists ? -netRefund : (tx.refundFee || 0);
+          cost = sourceStillExists ? -costRaw : 0;
+        } else {
+          rev = tx.total - (tx.discount || 0) + (tx.tax || 0);
+          cost = costRaw;
+        }
         const profit = rev - cost;
 
         dailyMap[dayStr].revenue += rev;
         dailyMap[dayStr].modal += cost;
         dailyMap[dayStr].profit += profit;
-        dailyMap[dayStr].txCount += 1;
+        if (!tx.isRefund) {
+          dailyMap[dayStr].txCount += 1;
+        }
 
         totalRevenue += rev;
         totalCost += cost;
@@ -112,7 +133,7 @@ const SalesTraffic: React.FC<SalesTrafficProps> = ({ products, transactions, t, 
       totalProfit,
       profitMargin: totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0
     };
-  }, [selectedMonth, validTransactions, products]);
+  }, [selectedMonth, validTransactions, transactions, products]);
 
   const formatCurrency = (val: number) => 
     new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);

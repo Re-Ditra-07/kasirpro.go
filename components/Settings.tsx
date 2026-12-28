@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { StoreSettings } from '../types';
+import { ActivityLog, Product, StoreSettings, Transaction } from '../types';
 import defaultStamp from '../assets/LUNAS.png';
 import { 
   Palette, 
@@ -17,7 +17,10 @@ import {
   Percent,
   Monitor,
   ShieldCheck,
-  Check
+  Check,
+  Minus,
+  Plus,
+  Wallet
 } from 'lucide-react';
 import { APP_THEMES } from '../utils/themes';
 import {
@@ -28,19 +31,33 @@ import {
   resolveModernPalette,
 } from '../utils/invoiceThemes';
 import PrinterSettingsSection from './PrinterSettingsSection';
+import DatabaseLocationSection from './DatabaseLocationSection';
+import { DatabaseLocationStatus, DatabasePayload } from '../utils/databaseStorage';
 
 interface SettingsProps {
   settings: StoreSettings;
   setSettings: React.Dispatch<React.SetStateAction<StoreSettings>>;
   t: any;
   onAddActivityLog: (action: string, details: string, category: 'product' | 'transaction' | 'system') => void;
+  products: Product[];
+  transactions: Transaction[];
+  activityLogs: ActivityLog[];
+  dbStatus: DatabaseLocationStatus | null;
+  onDbStatusChange: (status: DatabaseLocationStatus) => void;
+  onApplyLoadedData: (data: DatabasePayload, sourceLabel: string) => void;
 }
 
 const Settings: React.FC<SettingsProps> = ({ 
   settings, 
   setSettings, 
   t,
-  onAddActivityLog
+  onAddActivityLog,
+  products,
+  transactions,
+  activityLogs,
+  dbStatus,
+  onDbStatusChange,
+  onApplyLoadedData,
 }) => {
   const [newUnit, setNewUnit] = useState('');
 
@@ -262,8 +279,79 @@ const Settings: React.FC<SettingsProps> = ({
           </div>
         </section>
 
+        {/* Seksi Ukuran Tampilan Layar (1% - 150% dengan - dan +) */}
+        <section className="border-t pt-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+                <Monitor className="w-4 h-4 text-blue-600 shrink-0" /> {t.ui_scale || 'Ukuran Tampilan Aplikasi'}
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {t.ui_scale_desc || 'Atur skala ukuran tampilan antarmuka kasir dan aplikasi (1% - 150%) agar nyaman di layar perangkat Anda.'}
+              </p>
+            </div>
+
+            {(() => {
+              const currentScale = Math.max(1, Math.min(150, Math.round(settings.displayScale ?? 100)));
+              const updateScale = (next: number) => {
+                const clamped = Math.max(1, Math.min(150, Math.round(next)));
+                setSettings(prev => ({ ...prev, displayScale: clamped }));
+              };
+              return (
+                <div className="flex items-center gap-1.5 bg-slate-50 p-1.5 rounded-xl border border-slate-200 w-fit">
+                  <button
+                    type="button"
+                    disabled={currentScale <= 1}
+                    onClick={() => updateScale(currentScale - (currentScale <= 10 ? 1 : 5))}
+                    aria-label="Perkecil ukuran layar"
+                    className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 flex items-center justify-center transition-all active:scale-95 shadow-2xs"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+
+                  <div className="flex items-center bg-white rounded-lg border border-slate-200 px-2 py-1 shadow-2xs">
+                    <input
+                      type="number"
+                      min={1}
+                      max={150}
+                      value={currentScale}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10);
+                        if (!Number.isNaN(raw)) updateScale(raw);
+                      }}
+                      aria-label="Persentase ukuran layar"
+                      className="w-12 text-center text-xs font-black text-slate-900 bg-transparent outline-none"
+                    />
+                    <span className="text-xs font-black text-slate-400 select-none">%</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={currentScale >= 150}
+                    onClick={() => updateScale(currentScale + (currentScale < 10 ? 1 : 5))}
+                    aria-label="Perbesar ukuran layar"
+                    className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 flex items-center justify-center transition-all active:scale-95 shadow-2xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+
+                  {currentScale !== 100 && (
+                    <button
+                      type="button"
+                      onClick={() => updateScale(100)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[10px] font-black text-slate-600 transition-all"
+                    >
+                      100%
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </section>
+
         {/* Seksi Cap Lunas Resmi Toko (Dipindahkan dari menu Keamanan) */}
-        <section className="space-y-4 pt-1 border-t border-slate-100">
+        <section className="space-y-4 pt-5 border-t border-slate-100">
           <div className="flex items-center gap-2.5 border-b border-slate-50 pb-2">
             <Award className="w-4 h-4 text-slate-500" />
             <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest">Cap Lunas Toko</h3>
@@ -444,6 +532,46 @@ const Settings: React.FC<SettingsProps> = ({
             )}
           </div>
 
+          {/* Fitur Deposit Pelanggan */}
+          <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-indigo-600" />
+                <h4 className="text-xs font-bold text-slate-800">Aktifkan Fitur Deposit Pelanggan</h4>
+                <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                  settings.enableDeposit !== false ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-slate-500'
+                }`}>
+                  {settings.enableDeposit !== false ? (settings.language === 'en' ? 'ON' : 'HIDUP') : (settings.language === 'en' ? 'OFF' : 'MATI')}
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-500 leading-normal max-w-xl">
+                Jika diaktifkan, hasil refund dapat disimpan sebagai saldo deposit pelanggan, tampil di Dashboard, dan bisa digunakan di Kasir dengan awalan <strong>+</strong> pada nama pelanggan.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const nextVal = settings.enableDeposit === false ? true : false;
+                setSettings(prev => ({ ...prev, enableDeposit: nextVal }));
+                onAddActivityLog(
+                  'Ubah Pengaturan Deposit',
+                  `Administrator ${nextVal ? 'menghidupkan' : 'mematikan'} fitur deposit pelanggan.`,
+                  'system'
+                );
+              }}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                settings.enableDeposit !== false ? 'bg-indigo-600' : 'bg-slate-200'
+              }`}
+              title={`Status Deposit: ${settings.enableDeposit !== false ? 'Hidup (ON)' : 'Mati (OFF)'}. Klik untuk mengubah.`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                  settings.enableDeposit !== false ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
           {/* Fitur Garansi Nota */}
           <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100 space-y-3">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
@@ -587,6 +715,19 @@ const Settings: React.FC<SettingsProps> = ({
         <PrinterSettingsSection
           settings={settings}
           setSettings={setSettings}
+          onAddActivityLog={onAddActivityLog}
+          t={t}
+        />
+
+        {/* Seksi Lokasi Database */}
+        <DatabaseLocationSection
+          products={products}
+          transactions={transactions}
+          settings={settings}
+          activityLogs={activityLogs}
+          dbStatus={dbStatus}
+          onDbStatusChange={onDbStatusChange}
+          onApplyLoadedData={onApplyLoadedData}
           onAddActivityLog={onAddActivityLog}
         />
 
@@ -937,55 +1078,6 @@ const Settings: React.FC<SettingsProps> = ({
               </div>
             );
           })()}
-        </section>
-
-        {/* Seksi 7: Ukuran Tampilan & Zoom Antarmuka */}
-        <section className="border-t pt-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
-                <Monitor className="w-4 h-4 text-blue-600 shrink-0" /> {t.ui_scale || 'Ukuran Tampilan Aplikasi'}
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {t.ui_scale_desc || 'Atur skala ukuran tampilan antarmuka kasir dan aplikasi agar nyaman di layar perangkat Anda.'}
-              </p>
-            </div>
-
-            {/* Pilihan Skala Ukuran */}
-            <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
-              {[
-                { value: 85, label: '85%', desc: t.scale_compact || 'Ringkas' },
-                { value: 100, label: '100%', desc: t.scale_normal || 'Standar' },
-                { value: 110, label: '110%', desc: t.scale_comfortable || 'Nyaman' },
-                { value: 120, label: '120%', desc: t.scale_large || 'Besar' }
-              ].map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() => {
-                    setSettings(prev => ({ ...prev, displayScale: item.value }));
-                    onAddActivityLog(
-                      'Ubah Ukuran Tampilan',
-                      `Administrator mengubah skala tampilan menjadi ${item.value}% (${item.desc})`,
-                      'system'
-                    );
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
-                    (settings.displayScale ?? 100) === item.value
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200/80 shadow-2xs'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  <span className={`text-[9px] font-normal ${
-                    (settings.displayScale ?? 100) === item.value ? 'text-blue-100' : 'text-slate-400'
-                  }`}>
-                    ({item.desc})
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
         </section>
 
       </div>

@@ -1,13 +1,15 @@
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Transaction, StoreSettings, PaperSize, InvoiceType } from '../types';
 import PrintInvoice from './PrintInvoice';
+import { toCanvas } from 'html-to-image';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { Save, Loader2, FileText, Printer, Globe, ZoomIn, ZoomOut, Maximize2, Image as ImageIcon, AlertCircle, Palette } from 'lucide-react';
+import { Loader2, FileText, Printer, Globe, Minus, Plus, Maximize2, Image as ImageIcon, AlertCircle } from 'lucide-react';
 import { formatPrinterError, getActivePrinterLabel, printTransactionDirect } from '../utils/printer';
-import { DEFAULT_MODERN_COLORS, INVOICE_THEMES, normalizeInvoiceTheme } from '../utils/invoiceThemes';
-import { InvoiceTheme } from '../types';
+import { resolvePaperDimensions } from '../utils/paper';
+import { cleanCustomerName } from '../utils/deposit';
 
 interface InvoicePreviewModalProps {
   isOpen: boolean;
@@ -17,22 +19,31 @@ interface InvoicePreviewModalProps {
   settings: StoreSettings;
   setSettings: React.Dispatch<React.SetStateAction<StoreSettings>>;
   paperSize: PaperSize;
-  onPaperSizeChange: (size: PaperSize) => void;
   invoiceType: InvoiceType;
   onInvoiceTypeChange: (type: InvoiceType) => void;
   t: any;
 }
 
+const PAPER_LABELS: Record<PaperSize, string> = {
+  A4: 'A4 (210×297mm)',
+  A5: 'A5 (148×210mm)',
+  Thermal: '80mm',
+  Thermal50: '50mm',
+  Custom: 'Custom',
+};
+
 const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({ 
-  isOpen, onClose, onConfirm, transaction, settings, setSettings, paperSize, onPaperSizeChange, 
+  isOpen, onClose, onConfirm, transaction, settings, setSettings, paperSize, 
   invoiceType, onInvoiceTypeChange, t
 }) => {
   const effectiveInvoiceType = settings.enableDelivery === false ? 'main' : invoiceType;
-  const [customWidth, setCustomWidth] = useState(settings.savedCustomSize?.width || 100);
-  const [customHeight, setCustomHeight] = useState(settings.savedCustomSize?.height || 150);
-  const [scale, setScale] = useState(1);
-  const [zoomPercent, setZoomPercent] = useState<number>(100);
-  const [isAutoFit, setIsAutoFit] = useState<boolean>(true);
+  const customWidth = settings.savedCustomSize?.width || 100;
+  const customHeight = settings.savedCustomSize?.height || 150;
+  const hasSavedZoom = typeof settings.previewZoom === 'number' && settings.previewZoom >= 1 && settings.previewZoom <= 150;
+  const initialZoom = hasSavedZoom ? Math.round(settings.previewZoom!) : 100;
+  const [scale, setScale] = useState(initialZoom / 100);
+  const [zoomPercent, setZoomPercent] = useState<number>(initialZoom);
+  const [isAutoFit, setIsAutoFit] = useState<boolean>(!hasSavedZoom);
   const [autoScale, setAutoScale] = useState<number>(1);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isGeneratingJPG, setIsGeneratingJPG] = useState(false);
@@ -44,21 +55,105 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
   const printAreaRef = useRef<HTMLDivElement>(null);
   const pdfAreaRef = useRef<HTMLDivElement>(null);
 
-  const captureInvoiceCanvas = async () => {
-    if (!pdfAreaRef.current) return null;
-    const element = pdfAreaRef.current;
+  const captureSingleElementCanvas = async (element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width || element.offsetWidth || element.scrollWidth));
+    const height = Math.max(1, Math.round(rect.height || element.offsetHeight || element.scrollHeight));
+
+    try {
+      const nativeCanvas = await toCanvas(element, {
+        pixelRatio: 3,
+        backgroundColor: '#ffffff',
+        width,
+        height,
+        skipFonts: true,
+        style: {
+          margin: '0',
+          transform: 'none',
+        },
+      });
+      if (nativeCanvas && nativeCanvas.width > 0 && nativeCanvas.height > 0) {
+        return nativeCanvas;
+      }
+    } catch (err) {
+      console.warn('toCanvas fallback ke html2canvas:', err);
+    }
+
     return await html2canvas(element, {
-      scale: 4, // lebih tajam
+      scale: 3,
       useCORS: true,
       allowTaint: false,
       backgroundColor: '#ffffff',
+      x: 0,
+      y: 0,
       scrollX: 0,
       scrollY: 0,
-      windowWidth: element.scrollWidth,
-      windowHeight: element.scrollHeight,
+      width,
+      height,
+      windowWidth: width,
+      windowHeight: height,
       imageTimeout: 0,
       logging: false,
+      onclone: (clonedDoc) => {
+        const fontMetricsFix = clonedDoc.createElement('style');
+        fontMetricsFix.textContent = `
+          img {
+            display: inline !important;
+          }
+          .invoice-paper img {
+            display: block !important;
+          }
+        `;
+        clonedDoc.head.appendChild(fontMetricsFix);
+
+        clonedDoc.documentElement.style.zoom = '1';
+        clonedDoc.documentElement.scrollTop = 0;
+        clonedDoc.documentElement.scrollLeft = 0;
+        clonedDoc.body.style.zoom = '1';
+        clonedDoc.body.style.margin = '0';
+        clonedDoc.body.style.padding = '0';
+        clonedDoc.body.scrollTop = 0;
+        clonedDoc.body.scrollLeft = 0;
+
+        const clonedRoot = clonedDoc.getElementById('root');
+        if (clonedRoot) {
+          clonedRoot.style.display = 'none';
+        }
+        const host = clonedDoc.getElementById('invoice-pdf-capture-host');
+        if (host) {
+          host.style.position = 'fixed';
+          host.style.left = '0px';
+          host.style.top = '0px';
+          host.style.margin = '0';
+          host.style.padding = '0';
+          host.style.zIndex = '99999';
+          (host.style as any).zoom = '1';
+        }
+      },
     });
+  };
+
+  const captureInvoicePageCanvases = async (): Promise<HTMLCanvasElement[]> => {
+    if (!pdfAreaRef.current) return [];
+    if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+      try {
+        await (document as any).fonts.ready;
+      } catch {
+        // ignore font loading errors
+      }
+    }
+    const pageEls = Array.from(
+      pdfAreaRef.current.querySelectorAll('.invoice-paper')
+    ) as HTMLElement[];
+    const targets = pageEls.length > 0 ? pageEls : [pdfAreaRef.current];
+    const canvases: HTMLCanvasElement[] = [];
+    for (const el of targets) {
+      const c = await captureSingleElementCanvas(el);
+      if (c && c.width > 0 && c.height > 0) {
+        canvases.push(c);
+      }
+    }
+    return canvases;
   };
 
   const getInvoiceFilenameBase = () => {
@@ -66,8 +161,9 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
       .toISOString()
       .slice(0, 10)
       .replace(/-/g, '');
-    const safeName = transaction.customerName
-      ? transaction.customerName.replace(/[^a-zA-Z0-9]/g, '_')
+    const cleaned = cleanCustomerName(transaction.customerName);
+    const safeName = cleaned
+      ? cleaned.replace(/[^a-zA-Z0-9]/g, '_')
       : 'Pelanggan';
     return `Nota_${safeName}_${formattedDate}_${transaction.id.substring(0, 6)}`;
   };
@@ -76,59 +172,51 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
     if (!pdfAreaRef.current) return;
     setIsGeneratingPDF(true);
     try {
-      const canvas = await captureInvoiceCanvas();
-      if (!canvas) return;
+      const canvases = await captureInvoicePageCanvases();
+      if (canvases.length === 0) return;
 
-      const imgData = canvas.toDataURL('image/png');
-      
-      let widthMm = 210;
-      let defaultHeightMm = 297;
-      let isDynamicHeight = false;
-      
-      switch(paperSize) {
-        case 'A4': 
-          widthMm = 210; 
-          defaultHeightMm = 297; 
-          break;
-        case 'A5': 
-          widthMm = 148; 
-          defaultHeightMm = 210; 
-          break;
-        case 'Thermal': 
-          widthMm = 80; 
-          isDynamicHeight = true;
-          break;
-        case 'Thermal50': 
-          widthMm = 50; 
-          isDynamicHeight = true;
-          break;
-        case 'Custom': 
-          widthMm = customWidth; 
-          defaultHeightMm = customHeight; 
-          break;
-      }
-      
-      // Calculate height in mm preserving the exact aspect ratio of the rendered content
-      const imgHeightMm = (canvas.height * widthMm) / canvas.width;
-      
-      // For thermal or long receipts, the page height matches the content.
-      // For standard sheets (like A4/A5), we keep the standard page height unless the content overflows.
-      const finalHeightMm = (isDynamicHeight || imgHeightMm > defaultHeightMm) ? imgHeightMm : defaultHeightMm;
-      
-      const orientation = widthMm > finalHeightMm ? 'l' : 'p';
-      
-      const pdf = new jsPDF({
-        orientation: orientation,
-        unit: 'mm',
-        format: [widthMm, finalHeightMm],
+      const dims = resolvePaperDimensions(
+        paperSize,
+        settings.paperOrientation || 'portrait',
+        customWidth,
+        customHeight,
+        Boolean(settings.paperFullPage)
+      );
+      const widthMm = dims.widthMm;
+      const defaultHeightMm = dims.heightMm;
+      const isDynamicHeight = dims.isDynamicHeight;
+
+      let pdf: jsPDF | null = null;
+
+      canvases.forEach((canvas, idx) => {
+        const isLast = idx === canvases.length - 1;
+        const imgData = canvas.toDataURL('image/png');
+        const imgHeightMm = (canvas.height * widthMm) / canvas.width;
+        const pageHeightMm = !isLast
+          ? Math.max(defaultHeightMm, imgHeightMm)
+          : isDynamicHeight || imgHeightMm > defaultHeightMm
+          ? imgHeightMm
+          : defaultHeightMm;
+        const orientation = widthMm > pageHeightMm ? 'l' : 'p';
+
+        if (!pdf) {
+          pdf = new jsPDF({
+            orientation,
+            unit: 'mm',
+            format: [widthMm, pageHeightMm],
+          });
+        } else {
+          pdf.addPage([widthMm, pageHeightMm], orientation);
+        }
+
+        pdf.addImage(imgData, 'PNG', 0, 0, widthMm, imgHeightMm);
       });
-      
-      pdf.addImage(imgData, 'PNG', 0, 0, widthMm, imgHeightMm);
-      
-      const filename = `${getInvoiceFilenameBase()}.pdf`;
-      
-      pdf.save(filename);
-      onConfirm('pdf');
+
+      if (pdf) {
+        const filename = `${getInvoiceFilenameBase()}.pdf`;
+        (pdf as jsPDF).save(filename);
+        onConfirm('pdf');
+      }
     } catch (error) {
       console.error('Gagal membuat PDF:', error);
       alert('Gagal membuat PDF. Silakan coba lagi.');
@@ -141,10 +229,37 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
     if (!pdfAreaRef.current) return;
     setIsGeneratingJPG(true);
     try {
-      const canvas = await captureInvoiceCanvas();
-      if (!canvas) return;
+      const canvases = await captureInvoicePageCanvases();
+      if (canvases.length === 0) return;
 
-      const jpgData = canvas.toDataURL('image/jpeg', 0.95);
+      let outputCanvas: HTMLCanvasElement;
+      if (canvases.length === 1) {
+        outputCanvas = canvases[0];
+      } else {
+        const gapPx = 28;
+        const maxWidth = Math.max(...canvases.map((c) => c.width));
+        const totalHeight =
+          canvases.reduce((sum, c) => sum + c.height, 0) +
+          gapPx * (canvases.length - 1);
+        outputCanvas = document.createElement('canvas');
+        outputCanvas.width = maxWidth;
+        outputCanvas.height = totalHeight;
+        const ctx = outputCanvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(0, 0, maxWidth, totalHeight);
+          let y = 0;
+          canvases.forEach((c) => {
+            const offsetX = Math.max(0, Math.round((maxWidth - c.width) / 2));
+            ctx.drawImage(c, offsetX, y);
+            y += c.height + gapPx;
+          });
+        } else {
+          outputCanvas = canvases[0];
+        }
+      }
+
+      const jpgData = outputCanvas.toDataURL('image/jpeg', 0.95);
       const filename = `${getInvoiceFilenameBase()}.jpg`;
 
       const link = document.createElement('a');
@@ -165,12 +280,6 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
 
   const handlePrintAction = async () => {
     setPrintError(null);
-    if (paperSize === 'Custom') {
-      setSettings(prev => ({
-        ...prev,
-        savedCustomSize: { width: customWidth, height: customHeight }
-      }));
-    }
 
     const cfg = settings.printerConfig;
     const useDirect = cfg && cfg.mode !== 'browser' && cfg.autoPrintDirect !== false;
@@ -188,8 +297,8 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
         paperSize,
         effectiveInvoiceType,
         async () => {
-          const canvas = await captureInvoiceCanvas();
-          return canvas ? canvas.toDataURL('image/png') : null;
+          const canvases = await captureInvoicePageCanvases();
+          return canvases.map((c) => c.toDataURL('image/png'));
         },
         customWidth,
         customHeight
@@ -209,30 +318,39 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
         if (!offsetWidth || offsetWidth <= 100) return;
 
         const containerWidth = offsetWidth - 48; // padding offset
-        
+
         // Konversi mm ke pixel (asumsi standar 96 DPI: 1mm = 3.78px)
-        let paperWidthPx = 794;
-        switch(paperSize) {
-          case 'A4': paperWidthPx = 210 * 3.78; break;
-          case 'A5': paperWidthPx = 148 * 3.78; break;
-          case 'Thermal': paperWidthPx = 80 * 3.78; break;
-          case 'Thermal50': paperWidthPx = 50 * 3.78; break;
-          case 'Custom': paperWidthPx = customWidth * 3.78; break;
-        }
+        const dims = resolvePaperDimensions(
+          paperSize,
+          settings.paperOrientation || 'portrait',
+          customWidth,
+          customHeight,
+          Boolean(settings.paperFullPage)
+        );
+        const paperWidthPx = dims.widthMm * 3.78;
 
         const calculated = containerWidth < paperWidthPx 
-          ? Math.max(0.35, Math.min(1, containerWidth / paperWidthPx)) 
+          ? Math.max(0.01, Math.min(1, containerWidth / paperWidthPx)) 
           : 1;
         setAutoScale(calculated);
         if (isAutoFit) {
-          setScale(calculated);
-          setZoomPercent(Math.round(calculated * 100));
+          const pct = Math.max(1, Math.min(150, Math.round(calculated * 100)));
+          setScale(pct / 100);
+          setZoomPercent(pct);
         }
       }
     };
 
     if (isOpen) {
       setPrintError(null);
+      if (typeof settings.previewZoom === 'number' && settings.previewZoom >= 1 && settings.previewZoom <= 150) {
+        const savedPct = Math.round(settings.previewZoom);
+        setIsAutoFit(false);
+        setZoomPercent(savedPct);
+        setScale(savedPct / 100);
+      } else {
+        setIsAutoFit(true);
+      }
       handleResize();
       const timer = setTimeout(handleResize, 120);
       window.addEventListener('resize', handleResize);
@@ -241,38 +359,35 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
         window.removeEventListener('resize', handleResize);
       };
     }
-  }, [isOpen, paperSize, customWidth, isAutoFit]);
+  }, [isOpen, paperSize, settings.paperOrientation, settings.paperFullPage, customWidth, customHeight, isAutoFit, settings.previewZoom]);
 
   const handleZoomChange = (newZoom: number) => {
-    const clamped = Math.max(35, Math.min(220, Math.round(newZoom)));
+    const clamped = Math.max(1, Math.min(150, Math.round(newZoom)));
     setIsAutoFit(false);
     setZoomPercent(clamped);
     setScale(clamped / 100);
+    setSettings(prev => ({ ...prev, previewZoom: clamped }));
   };
 
   const handleZoomIn = () => {
-    handleZoomChange(zoomPercent + 15);
+    const step = zoomPercent < 10 ? 1 : 5;
+    handleZoomChange(zoomPercent + step);
   };
 
   const handleZoomOut = () => {
-    handleZoomChange(zoomPercent - 15);
+    const step = zoomPercent <= 10 ? 1 : 5;
+    handleZoomChange(zoomPercent - step);
   };
 
   const handleResetAutoFit = () => {
+    const pct = Math.max(1, Math.min(150, Math.round(autoScale * 100)));
     setIsAutoFit(true);
-    setScale(autoScale);
-    setZoomPercent(Math.round(autoScale * 100));
+    setScale(pct / 100);
+    setZoomPercent(pct);
+    setSettings(prev => ({ ...prev, previewZoom: undefined }));
   };
 
   if (!isOpen) return null;
-
-  const saveCustomSize = () => {
-    setSettings(prev => ({
-      ...prev,
-      savedCustomSize: { width: customWidth, height: customHeight }
-    }));
-    alert(t.size_saved);
-  };
 
   return (
     <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/80 backdrop-blur-md animate-in fade-in duration-200">
@@ -303,90 +418,6 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                 ))}
               </div>
             )}
-
-            {/* Pilihan Ukuran Kertas */}
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-0.5 sm:gap-1">
-              {[
-                { id: 'A4', label: 'A4' },
-                { id: 'A5', label: 'A5' },
-                { id: 'Thermal', label: '80mm' },
-                { id: 'Thermal50', label: '50mm' },
-                { id: 'Custom', label: 'Custom' }
-              ].map((s) => (
-                <button 
-                  key={s.id}
-                  onClick={() => onPaperSizeChange(s.id as PaperSize)}
-                  className={`px-2 py-1 sm:px-2.5 sm:py-1.5 text-[9px] sm:text-[10px] font-black rounded-lg transition-all whitespace-nowrap ${paperSize === s.id ? 'bg-white shadow-sm text-blue-600' : 'text-slate-500 hover:text-slate-700'}`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Pilihan Tema Nota & Warna Kustom */}
-            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
-              <Palette className="w-3.5 h-3.5 text-blue-600 ml-1 shrink-0" />
-              <select
-                value={normalizeInvoiceTheme(settings.invoiceTheme)}
-                onChange={(e) => setSettings(prev => ({ ...prev, invoiceTheme: e.target.value as InvoiceTheme }))}
-                aria-label="Pilih Tema Nota"
-                className="bg-white text-slate-700 text-[9px] sm:text-[10px] font-black rounded-lg px-2 py-1 border border-slate-200 outline-none cursor-pointer"
-              >
-                {INVOICE_THEMES.map((theme) => (
-                  <option key={theme.id} value={theme.id}>
-                    {theme.name}
-                  </option>
-                ))}
-              </select>
-
-              {normalizeInvoiceTheme(settings.invoiceTheme) === 'modern' && (() => {
-                const colors = settings.invoiceThemeColors || DEFAULT_MODERN_COLORS;
-                const updateColors = (patch: Partial<typeof colors>) => {
-                  setSettings(prev => ({
-                    ...prev,
-                    invoiceThemeColors: {
-                      ...DEFAULT_MODERN_COLORS,
-                      ...(prev.invoiceThemeColors || {}),
-                      ...patch,
-                    },
-                  }));
-                };
-                return (
-                  <div className="flex items-center gap-1 pl-1 border-l border-slate-200">
-                    <input
-                      type="color"
-                      value={colors.primary}
-                      onChange={(e) => updateColors({ primary: e.target.value })}
-                      title="Warna Utama"
-                      aria-label="Warna Utama"
-                      className="w-5 h-5 rounded border border-slate-200 cursor-pointer p-0 bg-white shrink-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => updateColors({ useDualColor: !colors.useDualColor })}
-                      title={colors.useDualColor ? 'Mode 2 Warna aktif (klik untuk 1 Warna)' : 'Mode 1 Warna aktif (klik untuk 2 Warna)'}
-                      className={`px-1.5 py-0.5 rounded text-[8px] font-black transition-all whitespace-nowrap ${
-                        colors.useDualColor
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-white text-slate-600 border border-slate-200'
-                      }`}
-                    >
-                      {colors.useDualColor ? '2W' : '1W'}
-                    </button>
-                    {colors.useDualColor && (
-                      <input
-                        type="color"
-                        value={colors.secondary}
-                        onChange={(e) => updateColors({ secondary: e.target.value })}
-                        title="Warna Kedua (Aksen)"
-                        aria-label="Warna Kedua"
-                        className="w-5 h-5 rounded border border-slate-200 cursor-pointer p-0 bg-white shrink-0"
-                      />
-                    )}
-                  </div>
-                );
-              })()}
-            </div>
 
             {/* Bahasa Nota Switch ID / EN */}
             <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
@@ -426,39 +457,6 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
         </header>
 
         <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
-          {/* Controls Panel (Custom Size Only) */}
-          {paperSize === 'Custom' && (
-            <div className="w-full md:w-64 bg-white border-r border-slate-100 p-4 sm:p-6 space-y-4 animate-in slide-in-from-left-4 shrink-0">
-              <h4 className="font-bold text-[10px] text-slate-400 uppercase tracking-widest">{t.size_settings}</h4>
-              <div className="grid grid-cols-2 md:grid-cols-1 gap-3">
-                <div>
-                  <label className="block text-[10px] font-bold mb-1">{t.width}</label>
-                  <input 
-                    type="number" 
-                    value={customWidth} 
-                    onChange={e => setCustomWidth(Number(e.target.value))}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold mb-1">{t.height}</label>
-                  <input 
-                    type="number" 
-                    value={customHeight} 
-                    onChange={e => setCustomHeight(Number(e.target.value))}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-sm"
-                  />
-                </div>
-              </div>
-              <button 
-                onClick={saveCustomSize}
-                className="w-full bg-slate-800 text-white py-2 rounded-lg text-xs font-bold hover:bg-black transition-colors flex items-center justify-center gap-1.5"
-              >
-                <Save className="w-3.5 h-3.5" /> {t.save_size}
-              </button>
-            </div>
-          )}
-
           {/* Preview Area dengan Logic Auto-Scale & Zoom Kontrol */}
           <div ref={containerRef} className="relative flex-1 overflow-auto p-4 sm:p-8 md:p-12 flex justify-center items-start bg-slate-300/30">
             <div 
@@ -488,49 +486,74 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                 <Printer className="w-3 h-3 text-blue-600 shrink-0" />
                 {getActivePrinterLabel(settings.printerConfig)}
               </span>
+              <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                {(() => {
+                  const dims = resolvePaperDimensions(
+                    paperSize,
+                    settings.paperOrientation || 'portrait',
+                    customWidth,
+                    customHeight,
+                    Boolean(settings.paperFullPage)
+                  );
+                  const isPortraitStandard =
+                    (paperSize === 'A4' || paperSize === 'A5') &&
+                    (settings.paperOrientation || 'portrait') === 'portrait';
+                  const oriLabel =
+                    paperSize === 'Thermal' || paperSize === 'Thermal50'
+                      ? ''
+                      : (settings.paperOrientation || 'portrait') === 'landscape'
+                      ? ' • Landscape'
+                      : isPortraitStandard
+                      ? ` • Portrait (${settings.paperFullPage ? 'Full' : 'Ikuti Isi'})`
+                      : ' • Portrait';
+                  return paperSize === 'Custom'
+                    ? `${dims.widthMm}×${dims.heightMm}mm${oriLabel}`
+                    : `${PAPER_LABELS[paperSize]}${oriLabel}`;
+                })()}
+              </span>
             </div>
 
-            {/* Pindahan Kotak Merah ke Posisi Kotak Biru: Kontrol Ukuran Tampilan (Zoom & Scale) */}
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-1 overflow-x-auto max-w-full">
+            {/* Kontrol Ukuran Tampilan Nota (1% - 150% dengan - dan +) */}
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-1 max-w-full">
               <span className="text-[9px] sm:text-[10px] font-black uppercase text-slate-500 pl-1.5 pr-0.5 hidden sm:inline whitespace-nowrap">
                 {t.display_size || 'Ukuran Tampilan'}:
               </span>
               <button
                 type="button"
                 onClick={handleZoomOut}
-                className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-white shadow-2xs hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 shrink-0"
+                className="w-7 h-7 rounded-lg bg-white shadow-2xs hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 shrink-0"
                 title={`${t.zoom_out || 'Perkecil'} (-)`}
-                disabled={zoomPercent <= 35}
+                disabled={zoomPercent <= 1}
+                aria-label="Perkecil tampilan nota"
               >
-                <ZoomOut className="w-3.5 h-3.5" />
+                <Minus className="w-3.5 h-3.5" />
               </button>
-              
-              {/* Presets Ukuran */}
-              <div className="flex items-center gap-0.5">
-                {[50, 75, 100, 125, 150].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => handleZoomChange(preset)}
-                    className={`px-1.5 sm:px-2 py-1 text-[9px] sm:text-[10px] font-black rounded-md transition-all whitespace-nowrap ${
-                      !isAutoFit && Math.abs(zoomPercent - preset) < 5
-                        ? 'bg-blue-600 text-white shadow-2xs'
-                        : 'bg-white text-slate-600 hover:text-slate-900 shadow-2xs'
-                    }`}
-                  >
-                    {preset}%
-                  </button>
-                ))}
+
+              <div className="flex items-center bg-white rounded-lg border border-slate-200 px-1.5 py-0.5 shadow-2xs">
+                <input
+                  type="number"
+                  min={1}
+                  max={150}
+                  value={zoomPercent}
+                  onChange={(e) => {
+                    const raw = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(raw)) handleZoomChange(raw);
+                  }}
+                  aria-label="Persentase tampilan nota"
+                  className="w-10 text-center text-[10px] sm:text-xs font-black text-slate-800 bg-transparent outline-none"
+                />
+                <span className="text-[10px] font-black text-slate-400 select-none">%</span>
               </div>
 
               <button
                 type="button"
                 onClick={handleZoomIn}
-                className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-white shadow-2xs hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 shrink-0"
+                className="w-7 h-7 rounded-lg bg-white shadow-2xs hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 shrink-0"
                 title={`${t.zoom_in || 'Perbesar'} (+)`}
-                disabled={zoomPercent >= 240}
+                disabled={zoomPercent >= 150}
+                aria-label="Perbesar tampilan nota"
               >
-                <ZoomIn className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" />
               </button>
 
               <button
@@ -625,29 +648,36 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
         </footer>
       </div>
 
-      {/* Hidden container specifically for high-quality PDF generation */}
-      <div 
-        style={{ 
-          position: 'absolute', 
-          left: '100vw', 
-          top: '0px', 
-          zIndex: -1000,
-          pointerEvents: 'none',
-          backgroundColor: '#ffffff',
-        }}
-      >
-        <div ref={pdfAreaRef}>
-          <PrintInvoice 
-            transaction={transaction} 
-            settings={settings} 
-            paperSize={paperSize} 
-            invoiceType={effectiveInvoiceType} 
-            customWidth={customWidth}
-            customHeight={customHeight}
-            t={t} 
-          />
-        </div>
-      </div>
+      {/* Hidden container in document.body portal (zoom-isolated) for pixel-exact PDF/JPG/Direct Print capture */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            id="invoice-pdf-capture-host"
+            className="no-print"
+            style={{
+              position: 'fixed',
+              left: '-10000px',
+              top: '0px',
+              width: 'max-content',
+              zIndex: -1,
+              pointerEvents: 'none',
+              backgroundColor: '#ffffff',
+            }}
+          >
+            <div id="invoice-pdf-capture-target" ref={pdfAreaRef}>
+              <PrintInvoice 
+                transaction={transaction} 
+                settings={settings} 
+                paperSize={paperSize} 
+                invoiceType={effectiveInvoiceType} 
+                customWidth={customWidth}
+                customHeight={customHeight}
+                t={t} 
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

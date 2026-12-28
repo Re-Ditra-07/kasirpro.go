@@ -1,7 +1,7 @@
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product, CartItem, Transaction, StoreSettings } from '../types';
-import { ShoppingCart, ShoppingBag, Eye, Check, Search, Truck, Plus, Trash2, X, ClipboardList, ChevronRight, Globe, ShieldCheck, Calendar } from 'lucide-react';
+import { ShoppingCart, ShoppingBag, Eye, Check, Search, Truck, Plus, Trash2, X, ClipboardList, ChevronRight, Globe, ShieldCheck, Calendar, Wallet } from 'lucide-react';
 import {
   WarrantyUnit,
   calculateWarrantyExpiry,
@@ -11,6 +11,19 @@ import {
   stepWarrantyValue,
   normalizeWarrantyUnit
 } from '../utils/warranty';
+import {
+  getShippingCostPrice,
+  isShippingFeeItem,
+  isStoreCourier
+} from '../utils/shipping';
+import {
+  cleanCustomerName,
+  findCustomerActiveDeposits,
+  getActiveDeposits,
+  hasDepositTriggerPrefix,
+  matchDepositByCode,
+  normalizeCustomerMatchKey
+} from '../utils/deposit';
 
 interface CashierProps {
   products: Product[];
@@ -86,6 +99,12 @@ const Cashier: React.FC<CashierProps> = ({
   const [shippingFee, setShippingFee] = useState<number>(0);
   const [deliveryInfo, setDeliveryInfo] = useState('');
   const [notes, setNotes] = useState('');
+  const [depositCodeInput, setDepositCodeInput] = useState('');
+  const [showDepositSuggestions, setShowDepositSuggestions] = useState(false);
+  const [activeDepositSuggestionIdx, setActiveDepositSuggestionIdx] = useState(0);
+  const [activeProductIndex, setActiveProductIndex] = useState(0);
+  const [activePopOutIndex, setActivePopOutIndex] = useState(0);
+  const popOutItemRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   // Fitur Garansi Nota (Mati / Hidup dikendalikan dari Pengaturan)
   const isWarrantyFeatureEnabled = Boolean(
@@ -242,6 +261,7 @@ const Cashier: React.FC<CashierProps> = ({
       setDiscount(editingTransaction.discount || 0);
       setDeliveryInfo(editingTransaction.deliveryInfo || '');
       setNotes(editingTransaction.notes || '');
+      setDepositCodeInput(editingTransaction.depositUsedCode || '');
       setCurrentTxId(editingTransaction.id);
       setWarrantyDuration(editingTransaction.warrantyDuration ?? (settings.defaultWarrantyDuration ?? 0));
       setWarrantyUnit(editingTransaction.warrantyUnit ?? (settings.defaultWarrantyUnit ?? 'day'));
@@ -269,7 +289,7 @@ const Cashier: React.FC<CashierProps> = ({
           quantity: 1,
           unit: 'Trip',
           category: 'JASA',
-          costPrice: 0,
+          costPrice: getShippingCostPrice(editingTransaction.expedition, fee),
           supplier: editingTransaction.expedition
         };
         setCart([...nonShipping, normalizedShippingItem]);
@@ -286,6 +306,7 @@ const Cashier: React.FC<CashierProps> = ({
       setShippingFee(0);
       setDeliveryInfo('');
       setNotes('');
+      setDepositCodeInput('');
       setCurrentTxId(generateId());
       setWarrantyDuration(settings.defaultWarrantyDuration ?? 0);
       setWarrantyUnit(settings.defaultWarrantyUnit ?? 'day');
@@ -296,10 +317,7 @@ const Cashier: React.FC<CashierProps> = ({
   const updateShippingFee = (fee: number, currentExp: string = expedition) => {
     setShippingFee(fee);
     setCart(prevCart => {
-      const nonShipping = prevCart.filter(item => 
-        item.id !== 'SHIPPING_FEE' && item.id !== 'shipping-fee' &&
-        !(item.category === 'JASA' && item.name.toLowerCase().startsWith('ongkos kirim'))
-      );
+      const nonShipping = prevCart.filter(item => !isShippingFeeItem(item));
       if (fee > 0) {
         const shippingItem: CartItem = {
           id: 'SHIPPING_FEE',
@@ -308,7 +326,7 @@ const Cashier: React.FC<CashierProps> = ({
           quantity: 1,
           unit: 'Trip',
           category: 'JASA',
-          costPrice: 0,
+          costPrice: getShippingCostPrice(currentExp, fee),
           supplier: currentExp
         };
         return [...nonShipping, shippingItem];
@@ -322,11 +340,12 @@ const Cashier: React.FC<CashierProps> = ({
     if (shippingFee > 0) {
       setCart(prevCart => {
         return prevCart.map(item => {
-          if (item.id === 'SHIPPING_FEE' || (item.category === 'JASA' && item.name.toLowerCase().startsWith('ongkos kirim'))) {
+          if (isShippingFeeItem(item)) {
             return {
               ...item,
               id: 'SHIPPING_FEE',
               name: selectedExp && selectedExp !== 'Ambil Sendiri' ? `Ongkos Kirim (${selectedExp})` : 'Ongkos Kirim',
+              costPrice: getShippingCostPrice(selectedExp, item.price),
               supplier: selectedExp
             };
           }
@@ -368,6 +387,24 @@ const Cashier: React.FC<CashierProps> = ({
   const filteredProducts = useMemo(() => {
     return allFilteredProducts.slice(0, 5);
   }, [allFilteredProducts]);
+
+  useEffect(() => {
+    setActiveProductIndex(0);
+  }, [search, searchResi, searchPrice, filteredProducts.length]);
+
+  useEffect(() => {
+    if (isPopOutOpen) {
+      setActivePopOutIndex(0);
+    }
+  }, [isPopOutOpen, allFilteredProducts.length]);
+
+  useEffect(() => {
+    if (!isPopOutOpen) return;
+    const el = popOutItemRefs.current[activePopOutIndex];
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activePopOutIndex, isPopOutOpen]);
 
   const addToCart = (product: Product, keepSearch = false) => {
     if (product.id === 'SHIPPING_FEE') return;
@@ -441,8 +478,77 @@ const Cashier: React.FC<CashierProps> = ({
     return Math.max(0, total - discount + taxAmount);
   }, [total, discount, taxAmount]);
 
-  const restPayment = useMemo(() => Math.max(0, grandTotal - downPayment), [grandTotal, downPayment]);
-  const changePayment = useMemo(() => Math.max(0, downPayment - grandTotal), [grandTotal, downPayment]);
+  const isDepositFeatureEnabled = settings.enableDeposit !== false;
+
+  const anyActiveDepositsExist = useMemo(
+    () => isDepositFeatureEnabled && getActiveDeposits(transactions).length > 0,
+    [isDepositFeatureEnabled, transactions]
+  );
+  const isDepositPrefixActive = useMemo(
+    () => isDepositFeatureEnabled && hasDepositTriggerPrefix(customerName),
+    [isDepositFeatureEnabled, customerName]
+  );
+  const cleanedCustomerName = useMemo(
+    () => cleanCustomerName(customerName),
+    [customerName]
+  );
+  const activeDepositSuggestions = useMemo(() => {
+    if (!isDepositPrefixActive) return [];
+    const query = cleanedCustomerName.toLowerCase();
+    const all = getActiveDeposits(transactions);
+    if (!query) return all;
+    return all.filter((tx) =>
+      cleanCustomerName(tx.customerName).toLowerCase().includes(query)
+    );
+  }, [isDepositPrefixActive, cleanedCustomerName, transactions]);
+  const uniqueMatchingDepositNames = useMemo(() => {
+    const names = new Set<string>();
+    activeDepositSuggestions.forEach((tx) => {
+      const key = normalizeCustomerMatchKey(tx.customerName);
+      if (key) names.add(key);
+    });
+    return Array.from(names);
+  }, [activeDepositSuggestions]);
+  const matchingCustomerDeposits = useMemo(
+    () =>
+      isDepositPrefixActive
+        ? findCustomerActiveDeposits(transactions, cleanedCustomerName)
+        : [],
+    [isDepositPrefixActive, transactions, cleanedCustomerName]
+  );
+  const matchedDepositTx = useMemo(
+    () =>
+      isDepositPrefixActive
+        ? matchDepositByCode(transactions, cleanedCustomerName, depositCodeInput)
+        : null,
+    [isDepositPrefixActive, transactions, cleanedCustomerName, depositCodeInput]
+  );
+  const availableMatchedDeposit = matchedDepositTx?.depositRemainingAmount || 0;
+  const effectiveDepositUsed = matchedDepositTx
+    ? Math.min(grandTotal, availableMatchedDeposit)
+    : 0;
+  const remainingAfterDeposit = Math.max(0, grandTotal - effectiveDepositUsed);
+
+  const applyDepositCustomerSuggestion = (tx: Transaction) => {
+    const cleaned = cleanCustomerName(tx.customerName);
+    setCustomerName(`+${cleaned}`);
+    if (tx.customerPhone) {
+      setCustomerPhone(tx.customerPhone);
+    }
+    if (tx.depositCode) {
+      setDepositCodeInput(tx.depositCode);
+    }
+    setShowDepositSuggestions(false);
+  };
+
+  const restPayment = useMemo(
+    () => Math.max(0, remainingAfterDeposit - downPayment),
+    [remainingAfterDeposit, downPayment]
+  );
+  const changePayment = useMemo(
+    () => Math.max(0, downPayment - remainingAfterDeposit),
+    [remainingAfterDeposit, downPayment]
+  );
 
   const createTransactionObject = (): Transaction => {
     const normalizedItems: CartItem[] = cart.map(item => {
@@ -477,7 +583,7 @@ const Cashier: React.FC<CashierProps> = ({
     return {
       id: currentTxId,
       date: date,
-      customerName,
+      customerName: cleanedCustomerName,
       customerPhone,
       expedition,
       items: normalizedItems,
@@ -494,7 +600,10 @@ const Cashier: React.FC<CashierProps> = ({
       warrantyEnabled: Boolean(isWarrantyFeatureEnabled && (hasInvoiceWarranty || itemsWithWarrantyCount > 0)),
       warrantyDuration: hasInvoiceWarranty ? warrantyDuration : undefined,
       warrantyUnit: hasInvoiceWarranty ? warrantyUnit : undefined,
-      warrantyValidUntil: hasInvoiceWarranty ? calculatedWarrantyExpiry : undefined
+      warrantyValidUntil: hasInvoiceWarranty ? calculatedWarrantyExpiry : undefined,
+      depositUsedCode: effectiveDepositUsed > 0 ? matchedDepositTx?.depositCode : undefined,
+      depositUsedAmount: effectiveDepositUsed > 0 ? effectiveDepositUsed : undefined,
+      depositRefundTxId: effectiveDepositUsed > 0 ? matchedDepositTx?.id : undefined
     };
   };
 
@@ -525,9 +634,57 @@ const Cashier: React.FC<CashierProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'ArrowDown') {
+      if (filteredProducts.length > 0) {
+        e.preventDefault();
+        setActiveProductIndex((prev) => (prev + 1) % filteredProducts.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (filteredProducts.length > 0) {
+        e.preventDefault();
+        setActiveProductIndex((prev) => (prev - 1 + filteredProducts.length) % filteredProducts.length);
+      }
+    } else if (e.key === 'Enter') {
       e.preventDefault();
+      if (filteredProducts.length > 0) {
+        const selected = filteredProducts[activeProductIndex] || filteredProducts[0];
+        if (selected) {
+          addToCart(selected);
+          setActiveProductIndex(0);
+          return;
+        }
+      }
       setIsPopOutOpen(true);
+    } else if (e.key === 'Escape') {
+      setSearch('');
+      setSearchResi('');
+      setSearchPrice('');
+    }
+  };
+
+  const handlePopOutKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') {
+      if (allFilteredProducts.length > 0) {
+        e.preventDefault();
+        setActivePopOutIndex((prev) => (prev + 1) % allFilteredProducts.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (allFilteredProducts.length > 0) {
+        e.preventDefault();
+        setActivePopOutIndex((prev) => (prev - 1 + allFilteredProducts.length) % allFilteredProducts.length);
+      }
+    } else if (e.key === 'Enter') {
+      if (allFilteredProducts.length > 0) {
+        e.preventDefault();
+        const selected = allFilteredProducts[activePopOutIndex] || allFilteredProducts[0];
+        if (selected) {
+          addToCart(selected);
+          setIsPopOutOpen(false);
+        }
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsPopOutOpen(false);
     }
   };
 
@@ -613,15 +770,107 @@ const Cashier: React.FC<CashierProps> = ({
                 className="w-full px-3 py-2 text-xs bg-slate-50 text-slate-900 rounded-lg border border-slate-100 focus:ring-2 focus:ring-blue-100 focus:border-blue-400 outline-none transition-all font-medium"
               />
             </div>
-            <div>
+            <div className="relative">
               <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">{t.to_label}</label>
               <input 
                 type="text" 
                 value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCustomerName(val);
+                  if (isDepositFeatureEnabled && hasDepositTriggerPrefix(val)) {
+                    setShowDepositSuggestions(true);
+                    setActiveDepositSuggestionIdx(0);
+                  } else {
+                    setDepositCodeInput('');
+                    setShowDepositSuggestions(false);
+                  }
+                }}
+                onFocus={() => {
+                  if (isDepositPrefixActive && activeDepositSuggestions.length > 0) {
+                    setShowDepositSuggestions(true);
+                  }
+                }}
+                onBlur={() => {
+                  setTimeout(() => setShowDepositSuggestions(false), 150);
+                }}
+                onKeyDown={(e) => {
+                  if (!isDepositPrefixActive || activeDepositSuggestions.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setShowDepositSuggestions(true);
+                    setActiveDepositSuggestionIdx((prev) => (prev + 1) % activeDepositSuggestions.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setShowDepositSuggestions(true);
+                    setActiveDepositSuggestionIdx((prev) => (prev - 1 + activeDepositSuggestions.length) % activeDepositSuggestions.length);
+                  } else if (e.key === 'Escape') {
+                    setShowDepositSuggestions(false);
+                  } else if (e.key === 'Enter') {
+                    if (uniqueMatchingDepositNames.length === 1 || showDepositSuggestions) {
+                      e.preventDefault();
+                      const chosen =
+                        activeDepositSuggestions[activeDepositSuggestionIdx] ||
+                        activeDepositSuggestions[0];
+                      if (chosen) {
+                        applyDepositCustomerSuggestion(chosen);
+                      }
+                    }
+                  }
+                }}
                 placeholder={t.customer_placeholder}
                 className="w-full px-3 py-2 text-xs bg-slate-50 text-slate-900 rounded-lg border border-slate-100 focus:ring-2 focus:ring-blue-100 focus:border-blue-400 outline-none transition-all font-medium"
               />
+              {isDepositPrefixActive && showDepositSuggestions && activeDepositSuggestions.length > 0 && (
+                <div className="absolute left-0 right-0 z-30 mt-1 bg-white border border-indigo-200 rounded-xl shadow-xl overflow-hidden max-h-52 overflow-y-auto">
+                  {uniqueMatchingDepositNames.length === 1 && (
+                    <div className="px-3 py-1 bg-indigo-50 border-b border-indigo-100 text-[9px] font-bold text-indigo-700 flex items-center justify-between">
+                      <span>1 pelanggan ditemukan di deposit</span>
+                      <span className="uppercase tracking-wider">Tekan Enter untuk auto-isi</span>
+                    </div>
+                  )}
+                  {activeDepositSuggestions.map((dep, idx) => {
+                    const isActive = idx === activeDepositSuggestionIdx;
+                    return (
+                      <button
+                        key={dep.id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applyDepositCustomerSuggestion(dep);
+                        }}
+                        onMouseEnter={() => setActiveDepositSuggestionIdx(idx)}
+                        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors border-b border-slate-100 last:border-b-0 ${
+                          isActive ? 'bg-indigo-50' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-slate-800 truncate">
+                            {cleanCustomerName(dep.customerName)}
+                          </p>
+                          <p className="text-[9px] text-slate-400 font-semibold truncate">
+                            {dep.depositCode} {dep.customerPhone ? `• ${dep.customerPhone}` : ''}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">
+                          {formatCurrency(dep.depositRemainingAmount || 0)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {isDepositFeatureEnabled && (
+                isDepositPrefixActive ? (
+                  <p className="text-[9px] font-bold text-indigo-600 mt-1">
+                    Mode deposit aktif • Hapus <strong>+</strong> untuk kembali
+                  </p>
+                ) : anyActiveDepositsExist ? (
+                  <p className="text-[9px] text-slate-400 mt-1">
+                    Pakai <strong>+</strong> untuk deposit dan hapus <strong>+</strong> untuk kembali
+                  </p>
+                ) : null
+              )}
             </div>
             <div>
               <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">WhatsApp</label>
@@ -701,27 +950,48 @@ const Cashier: React.FC<CashierProps> = ({
             
             {filteredProducts.length > 0 && (
               <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden animate-in slide-in-from-top-2">
-                {filteredProducts.map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => addToCart(p)}
-                    className="w-full px-4 py-2.5 text-left hover:bg-blue-50 flex justify-between items-center transition-colors group"
-                  >
-                    <div>
-                      <p className="font-bold text-xs text-slate-800 group-hover:text-blue-700">{p.name}</p>
-                      <p className="text-[9px] text-slate-400 uppercase font-black flex items-center gap-1.5 flex-wrap">
-                        <span>{p.resi ? `RESI: ${p.resi} • ` : ''}{p.category === 'JASA' ? t.service : t.goods} • {p.unit}</span>
-                        {isWarrantyFeatureEnabled && p.warrantyDuration && p.warrantyDuration > 0 && (
-                          <span className="inline-flex items-center gap-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.2 rounded">
-                            <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
-                            {formatWarrantyDuration(p.warrantyDuration, p.warrantyUnit || 'day', settings.language || 'id')}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                    <p className="font-black text-xs text-blue-600">{formatCurrency(p.price)}</p>
-                  </button>
-                ))}
+                {filteredProducts.map((p, idx) => {
+                  const isSelected = idx === activeProductIndex;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onMouseEnter={() => setActiveProductIndex(idx)}
+                      onClick={() => addToCart(p)}
+                      className={`w-full px-4 py-2.5 text-left flex justify-between items-center transition-colors group ${
+                        isSelected
+                          ? 'bg-blue-50 border-l-4 border-l-blue-600'
+                          : 'hover:bg-blue-50/70'
+                      }`}
+                    >
+                      <div>
+                        <p className={`font-bold text-xs ${isSelected ? 'text-blue-700' : 'text-slate-800 group-hover:text-blue-700'}`}>{p.name}</p>
+                        <p className="text-[9px] text-slate-400 uppercase font-black flex items-center gap-1.5 flex-wrap">
+                          <span>{p.resi ? `RESI: ${p.resi} • ` : ''}{p.category === 'JASA' ? t.service : t.goods} • {p.unit}</span>
+                          {isWarrantyFeatureEnabled && p.warrantyDuration && p.warrantyDuration > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.2 rounded">
+                              <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                              {formatWarrantyDuration(p.warrantyDuration, p.warrantyUnit || 'day', settings.language || 'id')}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                      <p className="font-black text-xs text-blue-600">{formatCurrency(p.price)}</p>
+                    </button>
+                  );
+                })}
+                <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[9px] font-bold text-slate-400">
+                  <span>↑ ↓ Pilih produk • Enter tambah</span>
+                  {allFilteredProducts.length > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPopOutOpen(true)}
+                      className="text-blue-600 hover:text-blue-700 font-black uppercase tracking-wider"
+                    >
+                      Lihat semua ({allFilteredProducts.length})
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1045,14 +1315,62 @@ const Cashier: React.FC<CashierProps> = ({
             </div>
           )}
 
+          {/* Pembayaran via Saldo Deposit (terbuka otomatis jika nama diawali tanda +) */}
+          {isDepositPrefixActive && (
+            <div className="bg-blue-700/60 rounded-xl p-3 border border-blue-400/40 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9px] font-black uppercase tracking-widest text-blue-100 flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  Bayar Pakai Deposit
+                </span>
+                {matchingCustomerDeposits.length > 0 && (
+                  <span className="text-[9px] bg-emerald-500/25 text-emerald-200 px-1.5 py-0.5 rounded font-bold">
+                    Saldo: {formatCurrency(matchingCustomerDeposits.reduce((s, d) => s + (d.depositRemainingAmount || 0), 0))}
+                  </span>
+                )}
+              </div>
+
+              <input
+                type="text"
+                value={depositCodeInput}
+                onChange={(e) => setDepositCodeInput(e.target.value.toUpperCase())}
+                placeholder="Masukkan Kode Deposit (DEP-...)"
+                className="w-full px-2.5 py-1.5 bg-blue-800/70 border border-blue-400/40 rounded-lg text-xs font-mono font-bold text-white placeholder-blue-300/70 outline-none focus:ring-2 focus:ring-emerald-300/40 uppercase"
+              />
+
+              {matchedDepositTx ? (
+                <div className="text-[10px] space-y-0.5 text-emerald-200 font-semibold">
+                  <div className="flex justify-between">
+                    <span>Potong Deposit ({matchedDepositTx.depositCode})</span>
+                    <span className="font-black text-emerald-300">-{formatCurrency(effectiveDepositUsed)}</span>
+                  </div>
+                  <div className="flex justify-between text-blue-200">
+                    <span>Sisa Saldo Nanti</span>
+                    <span className="font-bold">{formatCurrency(Math.max(0, availableMatchedDeposit - effectiveDepositUsed))}</span>
+                  </div>
+                </div>
+              ) : depositCodeInput.trim().length > 0 ? (
+                <p className="text-[9px] text-amber-200 font-semibold">
+                  Kode deposit tidak sesuai atau bukan milik {cleanedCustomerName || 'pelanggan ini'}.
+                </p>
+              ) : (
+                <p className="text-[9px] text-blue-200/80">
+                  {cleanedCustomerName
+                    ? `Masukkan kode deposit atas nama ${cleanedCustomerName}.`
+                    : 'Ketik nama pelanggan setelah tanda + lalu masukkan kode deposit.'}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Down Payment (DP / Bayar) */}
           <div className="flex justify-between items-center">
             <div className="space-y-0.5">
               <span className="text-blue-200 font-bold uppercase text-[9px] tracking-widest block">Down Payment (DP)</span>
-              {grandTotal > 0 && downPayment !== grandTotal && (
+              {remainingAfterDeposit > 0 && downPayment !== remainingAfterDeposit && (
                 <button
                   type="button"
-                  onClick={() => setDownPayment(grandTotal)}
+                  onClick={() => setDownPayment(remainingAfterDeposit)}
                   className="text-[8px] bg-blue-500/50 hover:bg-blue-400 text-blue-100 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider transition-colors"
                 >
                   Bayar Lunas
@@ -1075,10 +1393,10 @@ const Cashier: React.FC<CashierProps> = ({
           {/* Sisa Pembayaran atau Kembalian */}
           <div className="flex justify-between items-center pt-2 border-t border-blue-400/20">
             <span className="text-blue-200 font-bold uppercase text-[9px] tracking-widest">
-              {downPayment > grandTotal ? (t.change || 'Kembalian') : t.rest_payment}
+              {downPayment > remainingAfterDeposit ? (t.change || 'Kembalian') : t.rest_payment}
             </span>
-            <span className={`font-black text-lg ${downPayment > grandTotal ? 'text-emerald-300' : 'text-white'}`}>
-              {formatCurrency(downPayment > grandTotal ? changePayment : restPayment)}
+            <span className={`font-black text-lg ${downPayment > remainingAfterDeposit ? 'text-emerald-300' : 'text-white'}`}>
+              {formatCurrency(downPayment > remainingAfterDeposit ? changePayment : restPayment)}
             </span>
           </div>
         </div>
@@ -1105,7 +1423,10 @@ const Cashier: React.FC<CashierProps> = ({
     </div>
 
       {isPopOutOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          onKeyDown={handlePopOutKeyDown}
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="bg-white w-full max-w-4xl max-h-[90vh] rounded-xl shadow-xl border border-slate-100 overflow-hidden flex flex-col animate-in zoom-in-95 duration-200">
             {/* Header */}
             <header className="px-5 py-3 bg-white border-b border-slate-100 flex justify-between items-center">
@@ -1113,7 +1434,7 @@ const Cashier: React.FC<CashierProps> = ({
                 <h3 className="text-sm font-bold text-slate-800">
                   Hasil Pencarian ({allFilteredProducts.length})
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">Filter aktif dari katalog produk Anda.</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">Filter aktif dari katalog produk Anda. Gunakan ↑ / ↓ dan Enter untuk memilih.</p>
               </div>
               <button 
                 onClick={() => setIsPopOutOpen(false)}
@@ -1129,8 +1450,10 @@ const Cashier: React.FC<CashierProps> = ({
                 <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1 tracking-wider">Nama Produk</label>
                 <input 
                   type="text" 
+                  autoFocus
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={handlePopOutKeyDown}
                   placeholder="Ketik nama produk..."
                   className="w-full px-2.5 py-1.5 bg-white text-slate-800 rounded-lg border border-slate-200 focus:ring-1 focus:ring-blue-500 outline-none transition-all font-medium text-xs shadow-none"
                 />
@@ -1141,6 +1464,7 @@ const Cashier: React.FC<CashierProps> = ({
                   type="text" 
                   value={searchResi}
                   onChange={(e) => setSearchResi(e.target.value)}
+                  onKeyDown={handlePopOutKeyDown}
                   placeholder="Ketik nomor resi..."
                   className="w-full px-2.5 py-1.5 bg-white text-slate-800 rounded-lg border border-slate-200 focus:ring-1 focus:ring-blue-500 outline-none transition-all font-medium text-xs shadow-none"
                 />
@@ -1151,6 +1475,7 @@ const Cashier: React.FC<CashierProps> = ({
                   type="text" 
                   value={searchPrice}
                   onChange={(e) => setSearchPrice(e.target.value)}
+                  onKeyDown={handlePopOutKeyDown}
                   placeholder="Ketik harga..."
                   className="w-full px-2.5 py-1.5 bg-white text-slate-800 rounded-lg border border-slate-200 focus:ring-1 focus:ring-blue-500 outline-none transition-all font-medium text-xs shadow-none"
                 />
@@ -1161,19 +1486,28 @@ const Cashier: React.FC<CashierProps> = ({
             <div className="flex-1 overflow-y-auto px-5 py-1 min-h-[160px]">
               {allFilteredProducts.length > 0 ? (
                 <div className="divide-y divide-slate-100">
-                  {allFilteredProducts.map(p => {
+                  {allFilteredProducts.map((p, idx) => {
                     const cartItem = cart.find(item => item.id === p.id);
                     const qtyInCart = cartItem ? cartItem.quantity : 0;
+                    const isHighlighted = idx === activePopOutIndex;
 
                     return (
                       <div 
-                        key={p.id} 
+                        key={p.id}
+                        ref={(el) => {
+                          popOutItemRefs.current[idx] = el;
+                        }}
+                        onMouseEnter={() => setActivePopOutIndex(idx)}
                         onClick={() => {
                           addToCart(p);
                           setIsPopOutOpen(false);
                         }}
-                        className={`py-2 px-2.5 -mx-2.5 rounded-lg flex items-center justify-between gap-3 transition-all cursor-pointer hover:bg-slate-50 active:bg-slate-100 ${
-                          qtyInCart > 0 ? 'bg-blue-50/25 hover:bg-blue-50/45' : ''
+                        className={`py-2 px-2.5 -mx-2.5 rounded-lg flex items-center justify-between gap-3 transition-all cursor-pointer active:bg-slate-100 ${
+                          isHighlighted
+                            ? 'bg-blue-50 ring-1 ring-blue-300'
+                            : qtyInCart > 0
+                            ? 'bg-blue-50/25 hover:bg-blue-50/45'
+                            : 'hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex-1 min-w-0">
@@ -1292,39 +1626,54 @@ const Cashier: React.FC<CashierProps> = ({
                   <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1 tracking-wider">Pilih Kurir / Ekspedisi</label>
                   <div className="border border-slate-200 rounded-lg overflow-hidden bg-slate-50 flex-1 flex flex-col min-h-[140px]">
                     <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[160px]">
-                      {expeditionList.map((ex) => (
-                        <div 
-                          key={ex} 
-                          className={`flex items-center justify-between px-3 py-1.5 cursor-pointer transition-colors ${expedition === ex ? 'bg-blue-50/50 text-blue-700 font-bold' : 'hover:bg-slate-100 text-slate-600'}`}
-                          onClick={() => handleSelectExpedition(ex)}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className={`w-1 h-1 rounded-full ${expedition === ex ? 'bg-blue-600' : 'bg-transparent'}`} />
-                            <span className="text-[11px] uppercase font-semibold tracking-wide">{ex}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (expeditionList.length <= 1) {
-                                alert('Harus ada setidaknya satu metode pengiriman.');
-                                return;
-                              }
-                              if (expedition === ex) {
-                                const filtered = expeditionList.filter(item => item !== ex);
-                                setExpeditionList(filtered);
-                                handleSelectExpedition(filtered[0]);
-                              } else {
-                                setExpeditionList(expeditionList.filter(item => item !== ex));
-                              }
-                            }}
-                            className="p-0.5 hover:bg-red-50 hover:text-red-600 text-slate-400 rounded transition-colors"
-                            title="Hapus"
+                      {expeditionList.map((ex) => {
+                        const isStore = isStoreCourier(ex);
+                        const isPickup = ex.trim().toLowerCase() === 'ambil sendiri';
+                        return (
+                          <div 
+                            key={ex} 
+                            className={`flex items-center justify-between px-3 py-1.5 cursor-pointer transition-colors ${expedition === ex ? 'bg-blue-50/50 text-blue-700 font-bold' : 'hover:bg-slate-100 text-slate-600'}`}
+                            onClick={() => handleSelectExpedition(ex)}
                           >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={`w-1 h-1 rounded-full shrink-0 ${expedition === ex ? 'bg-blue-600' : 'bg-transparent'}`} />
+                              <span className="text-[11px] uppercase font-semibold tracking-wide truncate">{ex}</span>
+                              {!isPickup && (
+                                <span
+                                  className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                                    isStore
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : 'bg-amber-100 text-amber-700'
+                                  }`}
+                                >
+                                  {isStore ? 'Masuk Untung' : 'Masuk Modal'}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (expeditionList.length <= 1) {
+                                  alert('Harus ada setidaknya satu metode pengiriman.');
+                                  return;
+                                }
+                                if (expedition === ex) {
+                                  const filtered = expeditionList.filter(item => item !== ex);
+                                  setExpeditionList(filtered);
+                                  handleSelectExpedition(filtered[0]);
+                                } else {
+                                  setExpeditionList(expeditionList.filter(item => item !== ex));
+                                }
+                              }}
+                              className="p-0.5 hover:bg-red-50 hover:text-red-600 text-slate-400 rounded transition-colors shrink-0"
+                              title="Hapus"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
  
@@ -1373,7 +1722,11 @@ const Cashier: React.FC<CashierProps> = ({
                     </div>
 
                     <p className="text-[10px] text-slate-500 leading-relaxed font-medium">
-                      {t.shipping_fee_desc || 'Nominal ongkir akan otomatis muncul di baris paling bawah daftar item keranjang & nota.'}
+                      {isStoreCourier(expedition)
+                        ? 'Kurir Toko: ongkos kirim otomatis masuk ke Keuntungan Toko (modal Rp 0).'
+                        : expedition.trim().toLowerCase() === 'ambil sendiri'
+                        ? (t.shipping_fee_desc || 'Nominal ongkir akan otomatis muncul di baris paling bawah daftar item keranjang & nota.')
+                        : `${expedition}: ongkos kirim otomatis dihitung sebagai Modal / biaya kurir (tidak menambah laba).`}
                     </p>
 
                     <div className="flex items-center bg-white rounded-lg px-3 py-2 border border-blue-200 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 transition-all shadow-sm">

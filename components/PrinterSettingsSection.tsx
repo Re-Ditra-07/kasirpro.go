@@ -2,28 +2,27 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bluetooth,
-  Cable,
   Check,
   CheckCircle2,
-  ExternalLink,
   HardDrive,
   Loader2,
+  Maximize2,
+  Minimize2,
   Monitor,
   Printer,
+  RectangleHorizontal,
+  RectangleVertical,
   RefreshCw,
+  Ruler,
   Usb,
   AlertCircle,
   Unplug,
 } from 'lucide-react';
-import { PrinterConfig, PrinterConnectionMode, StoreSettings } from '../types';
+import { PaperOrientation, PaperSize, PrinterConfig, PrinterConnectionMode, StoreSettings } from '../types';
 import {
   connectBluetoothPrinter,
-  connectQzAndListPrinters,
-  connectSerialPrinter,
   connectUsbPrinter,
   disconnectBluetoothPrinter,
-  disconnectQz,
-  disconnectSerialPrinter,
   disconnectUsbPrinter,
   formatPrinterError,
   getActivePrinterLabel,
@@ -39,6 +38,7 @@ interface PrinterSettingsSectionProps {
   settings: StoreSettings;
   setSettings: React.Dispatch<React.SetStateAction<StoreSettings>>;
   onAddActivityLog: (action: string, details: string, category: 'product' | 'transaction' | 'system') => void;
+  t?: Record<string, any>;
 }
 
 const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
@@ -46,7 +46,6 @@ const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
   autoPrintDirect: true,
   thermalWidth: 58,
   autoCut: true,
-  serialBaudRate: 9600,
 };
 
 const MODE_OPTIONS: Array<{
@@ -66,16 +65,9 @@ const MODE_OPTIONS: Array<{
   {
     id: 'desktop',
     label: 'Driver Windows (Otomatis)',
-    desc: 'Membaca langsung semua driver printer di Windows tanpa QZ Tray & cetak langsung.',
+    desc: 'Membaca langsung semua driver printer di Windows & cetak langsung.',
     badge: 'Desktop .EXE',
     icon: HardDrive,
-  },
-  {
-    id: 'qz',
-    label: 'Baca Driver OS (QZ Tray)',
-    desc: 'Membaca langsung daftar driver printer Windows/Mac/Linux & cetak tanpa dialog.',
-    badge: 'Semua Driver',
-    icon: Printer,
   },
   {
     id: 'webusb',
@@ -85,18 +77,11 @@ const MODE_OPTIONS: Array<{
     icon: Usb,
   },
   {
-    id: 'webserial',
-    label: 'Thermal Serial / COM',
-    desc: 'Hubungkan printer thermal via port COM atau adaptor USB-to-Serial.',
-    badge: 'Chrome / Edge',
-    icon: Cable,
-  },
-  {
     id: 'webbluetooth',
     label: 'Thermal Bluetooth',
     desc: 'Hubungkan printer struk thermal Bluetooth portable secara nirkabel.',
     badge: 'Chrome / Edge',
-  icon: Bluetooth,
+    icon: Bluetooth,
   },
 ];
 
@@ -104,16 +89,20 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
   settings,
   setSettings,
   onAddActivityLog,
+  t = {} as Record<string, any>,
 }) => {
-  const cfg: PrinterConfig = { ...DEFAULT_PRINTER_CONFIG, ...(settings.printerConfig || {}) };
-  const support = getPrinterApiSupport();
+  const rawCfg = { ...DEFAULT_PRINTER_CONFIG, ...(settings.printerConfig || {}) };
+  const normalizedMode: PrinterConnectionMode =
+    rawCfg.mode === 'desktop' || rawCfg.mode === 'webusb' || rawCfg.mode === 'webbluetooth'
+      ? rawCfg.mode
+      : 'browser';
+  const cfg: PrinterConfig = { ...rawCfg, mode: normalizedMode };
 
+  const support = getPrinterApiSupport();
   const desktopMode = isDesktopApp();
   const [isBusy, setIsBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [desktopPrinters, setDesktopPrinters] = useState<DesktopPrinterInfo[]>([]);
-  const [qzPrinters, setQzPrinters] = useState<string[]>([]);
-  const [qzDefaultPrinter, setQzDefaultPrinter] = useState<string | null>(null);
   const [pairedUsb, setPairedUsb] = useState<Array<{ productName: string; vendorId: number; productId: number }>>([]);
   const [liveState, setLiveState] = useState(getLivePrinterState());
 
@@ -127,6 +116,12 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
       printerConfig: {
         ...DEFAULT_PRINTER_CONFIG,
         ...(prev.printerConfig || {}),
+        mode:
+          prev.printerConfig?.mode === 'desktop' ||
+          prev.printerConfig?.mode === 'webusb' ||
+          prev.printerConfig?.mode === 'webbluetooth'
+            ? prev.printerConfig.mode
+            : 'browser',
         ...patch,
       },
     }));
@@ -201,9 +196,7 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
   const isModeConnected = () => {
     if (cfg.mode === 'browser') return true;
     if (cfg.mode === 'desktop') return desktopMode && desktopPrinters.length > 0;
-    if (cfg.mode === 'qz') return liveState.qzConnected;
     if (cfg.mode === 'webusb') return Boolean(liveState.usbConnectedName);
-    if (cfg.mode === 'webserial') return liveState.serialConnected;
     if (cfg.mode === 'webbluetooth') return Boolean(liveState.bluetoothConnectedName);
     return false;
   };
@@ -213,59 +206,6 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
     updateConfig({ mode });
     const modeLabel = MODE_OPTIONS.find((m) => m.id === mode)?.label || mode;
     onAddActivityLog('Ubah Metode Printer', `Metode printer diubah menjadi "${modeLabel}".`, 'system');
-  };
-
-  const handleConnectQz = async () => {
-    setIsBusy(true);
-    setFeedback(null);
-    try {
-      const { printers, defaultPrinter } = await connectQzAndListPrinters();
-      setQzPrinters(printers);
-      setQzDefaultPrinter(defaultPrinter);
-      refreshLiveState();
-
-      if (printers.length === 0) {
-        setFeedback({
-          type: 'info',
-          message: 'Terhubung ke QZ Tray, tetapi belum ada driver printer yang terdeteksi di sistem ini.',
-        });
-      } else {
-        const chosen =
-          cfg.selectedPrinterName && printers.includes(cfg.selectedPrinterName)
-            ? cfg.selectedPrinterName
-            : defaultPrinter && printers.includes(defaultPrinter)
-            ? defaultPrinter
-            : printers[0];
-        updateConfig({ selectedPrinterName: chosen });
-        setFeedback({
-          type: 'success',
-          message: `Terhubung! Berhasil membaca ${printers.length} driver printer yang terinstall di perangkat.`,
-        });
-        onAddActivityLog(
-          'Baca Driver Printer',
-          `Berhasil membaca ${printers.length} driver printer melalui QZ Tray (aktif: ${chosen}).`,
-          'system'
-        );
-      }
-    } catch (err) {
-      refreshLiveState();
-      setFeedback({ type: 'error', message: formatPrinterError(err, 'qz') });
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleDisconnectQz = async () => {
-    setIsBusy(true);
-    try {
-      await disconnectQz();
-      setQzPrinters([]);
-      setQzDefaultPrinter(null);
-      refreshLiveState();
-      setFeedback({ type: 'info', message: 'Koneksi ke QZ Tray diputuskan.' });
-    } finally {
-      setIsBusy(false);
-    }
   };
 
   const handleConnectUsb = async (existing?: { vendorId: number; productId: number }) => {
@@ -297,34 +237,6 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
       await disconnectUsbPrinter();
       refreshLiveState();
       setFeedback({ type: 'info', message: 'Koneksi printer USB diputuskan.' });
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleConnectSerial = async () => {
-    setIsBusy(true);
-    setFeedback(null);
-    try {
-      const baud = cfg.serialBaudRate || 9600;
-      const dev = await connectSerialPrinter(baud);
-      refreshLiveState();
-      setFeedback({ type: 'success', message: `Terhubung ke ${dev.name}.` });
-      onAddActivityLog('Hubungkan Printer Serial', `Terhubung ke ${dev.name}.`, 'system');
-    } catch (err) {
-      refreshLiveState();
-      setFeedback({ type: 'error', message: formatPrinterError(err, 'webserial') });
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleDisconnectSerial = async () => {
-    setIsBusy(true);
-    try {
-      await disconnectSerialPrinter();
-      refreshLiveState();
-      setFeedback({ type: 'info', message: 'Koneksi port Serial diputuskan.' });
     } finally {
       setIsBusy(false);
     }
@@ -381,7 +293,8 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
   };
 
   const connected = isModeConnected();
-  const isThermalMode = cfg.mode === 'webusb' || cfg.mode === 'webserial' || cfg.mode === 'webbluetooth';
+  const isStandardPaperMode = cfg.mode === 'browser' || cfg.mode === 'desktop';
+  const isThermalMode = cfg.mode === 'webusb' || cfg.mode === 'webbluetooth';
 
   return (
     <section className="border-t pt-5 space-y-4">
@@ -418,7 +331,7 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
       </div>
 
       {/* Mode Selection Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         {MODE_OPTIONS.map((opt) => {
           const Icon = opt.icon;
           const active = cfg.mode === opt.id;
@@ -480,14 +393,14 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
               <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-[11px] flex items-start gap-2 leading-relaxed">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  Saat ini aplikasi berjalan di browser web. Mode <strong>Driver Windows (Otomatis)</strong> aktif secara otomatis saat Anda membuka aplikasi versi <strong>Windows (.EXE)</strong> — langsung membaca semua driver printer Windows tanpa perlu QZ Tray. Untuk mencetak dari browser sekarang, pilih <strong>Dialog Browser</strong> atau <strong>QZ Tray</strong>.
+                  Saat ini aplikasi berjalan di browser web. Mode <strong>Driver Windows (Otomatis)</strong> aktif secara otomatis saat Anda membuka aplikasi versi <strong>Windows (.EXE)</strong> — langsung membaca semua driver printer Windows. Untuk mencetak dari browser sekarang, pilih <strong>Dialog Browser</strong>.
                 </span>
               </div>
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
-                    Aplikasi desktop <strong>.EXE</strong> membaca langsung daftar driver printer yang terinstall di Windows <strong>tanpa perlu QZ Tray</strong> atau konfigurasi tambahan.
+                    Aplikasi desktop <strong>.EXE</strong> membaca langsung daftar driver printer yang terinstall di Windows tanpa konfigurasi tambahan.
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -562,123 +475,6 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
           </div>
         )}
 
-        {/* QZ TRAY (REAL OS DRIVER ENUMERATION) */}
-        {cfg.mode === 'qz' && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
-                Karena keamanan browser membatasi akses langsung ke driver OS, mode ini memakai jembatan resmi <strong>QZ Tray</strong> di komputer Anda untuk membaca seluruh driver printer terinstall dan mencetak otomatis tanpa dialog.
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={handleConnectQz}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all active:scale-95 inline-flex items-center gap-1.5 shadow-sm"
-                >
-                  {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  {liveState.qzConnected ? 'Refresh Driver' : 'Hubungkan & Baca Driver'}
-                </button>
-                {liveState.qzConnected && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isBusy || !cfg.selectedPrinterName}
-                      onClick={handleTestPrint}
-                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all active:scale-95 inline-flex items-center gap-1.5"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Tes Cetak
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={handleDisconnectQz}
-                      className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5"
-                    >
-                      <Unplug className="w-3.5 h-3.5" /> Putuskan
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {!liveState.qzConnected && (
-              <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-3 text-[10px] text-blue-900 space-y-1">
-                <p className="font-bold text-blue-950">Cara mengaktifkan pembacaan driver otomatis:</p>
-                <ol className="list-decimal list-inside space-y-0.5 leading-relaxed">
-                  <li>
-                    Install dan jalankan aplikasi <strong>QZ Tray</strong> di komputer kasir:{' '}
-                    <a
-                      href="https://qz.io/download/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline font-bold inline-flex items-center gap-0.5"
-                    >
-                      qz.io/download <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  </li>
-                  <li>Pastikan ikon QZ Tray aktif di system tray pojok kanan bawah.</li>
-                  <li>
-                    Klik <strong>Hubungkan & Baca Driver</strong>, lalu klik <strong>Allow</strong> pada popup izin QZ Tray.
-                  </li>
-                </ol>
-              </div>
-            )}
-
-            {/* Real OS Printer Driver List */}
-            {qzPrinters.length > 0 && (
-              <div className="space-y-2 pt-1">
-                <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
-                  Driver Printer Terdeteksi ({qzPrinters.length})
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {qzPrinters.map((printerName) => {
-                    const selected = cfg.selectedPrinterName === printerName;
-                    const isOsDefault = qzDefaultPrinter === printerName;
-                    return (
-                      <button
-                        key={printerName}
-                        type="button"
-                        onClick={() => {
-                          updateConfig({ selectedPrinterName: printerName });
-                          setFeedback({
-                            type: 'success',
-                            message: `Driver aktif diatur ke: ${printerName}`,
-                          });
-                        }}
-                        className={`text-left px-3 py-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 ${
-                          selected
-                            ? 'bg-blue-50 border-blue-500 text-blue-900'
-                            : 'bg-white border-slate-200 hover:border-slate-300 text-slate-800'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Printer className={`w-4 h-4 shrink-0 ${selected ? 'text-blue-600' : 'text-slate-400'}`} />
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold truncate">{printerName}</p>
-                            {isOsDefault && (
-                              <span className="text-[9px] font-bold text-emerald-700 uppercase tracking-wider">
-                                Default Sistem
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        {selected && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {liveState.qzConnected && qzPrinters.length === 0 && cfg.selectedPrinterName && (
-              <p className="text-[11px] text-slate-600">
-                Driver tersimpan sebelumnya: <strong>{cfg.selectedPrinterName}</strong>
-              </p>
-            )}
-          </div>
-        )}
-
         {/* WEBUSB */}
         {cfg.mode === 'webusb' && (
           <div className="space-y-3">
@@ -686,7 +482,7 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
               <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-[11px] flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  Browser ini tidak mendukung <strong>WebUSB</strong>. Gunakan <strong>Google Chrome</strong> atau <strong>Microsoft Edge</strong> versi desktop, atau pilih mode Dialog Browser / QZ Tray.
+                  Browser ini tidak mendukung <strong>WebUSB</strong>. Gunakan <strong>Google Chrome</strong> atau <strong>Microsoft Edge</strong> versi desktop, atau pilih mode Dialog Browser / Driver Windows (Otomatis).
                 </span>
               </div>
             )}
@@ -758,68 +554,6 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
           </div>
         )}
 
-        {/* WEBSERIAL */}
-        {cfg.mode === 'webserial' && (
-          <div className="space-y-3">
-            {!support.webserial && (
-              <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-[11px] flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>
-                  Browser ini tidak mendukung <strong>Web Serial</strong>. Gunakan <strong>Google Chrome</strong> atau <strong>Microsoft Edge</strong> versi desktop.
-                </span>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Baud Rate:</label>
-                <select
-                  value={cfg.serialBaudRate || 9600}
-                  onChange={(e) => updateConfig({ serialBaudRate: Number(e.target.value) })}
-                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
-                >
-                  {[9600, 19200, 38400, 115200].map((rate) => (
-                    <option key={rate} value={rate}>
-                      {rate}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={isBusy || !support.webserial}
-                  onClick={handleConnectSerial}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
-                >
-                  {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cable className="w-3.5 h-3.5" />}
-                  Pilih Port Serial / COM
-                </button>
-                {liveState.serialConnected && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={handleTestPrint}
-                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Tes Cetak
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={handleDisconnectSerial}
-                      className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
-                    >
-                      <Unplug className="w-3.5 h-3.5" /> Putuskan
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* WEBBLUETOOTH */}
         {cfg.mode === 'webbluetooth' && (
           <div className="space-y-3">
@@ -877,42 +611,6 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
           </div>
         )}
 
-        {/* Thermal ESC/POS Paper Options */}
-        {isThermalMode && (
-          <div className="pt-3 border-t border-slate-200/60 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Lebar Kertas:</span>
-              {[
-                { val: 58 as const, label: '58mm (32 kol)' },
-                { val: 80 as const, label: '80mm (48 kol)' },
-              ].map((w) => (
-                <button
-                  key={w.val}
-                  type="button"
-                  onClick={() => updateConfig({ thermalWidth: w.val })}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
-                    (cfg.thermalWidth || 58) === w.val
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {w.label}
-                </button>
-              ))}
-            </div>
-
-            <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-slate-700 select-none">
-              <input
-                type="checkbox"
-                checked={cfg.autoCut !== false}
-                onChange={(e) => updateConfig({ autoCut: e.target.checked })}
-                className="w-4 h-4 accent-blue-600 rounded"
-              />
-              Potong Kertas Otomatis (Auto-Cut)
-            </label>
-          </div>
-        )}
-
         {/* Auto Print Direct Toggle */}
         {cfg.mode !== 'browser' && (
           <div className="pt-3 border-t border-slate-200/60 flex items-center justify-between gap-3">
@@ -958,6 +656,329 @@ const PrinterSettingsSection: React.FC<PrinterSettingsSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* Menu Ukuran Kertas di bawah menu koneksi */}
+      {isStandardPaperMode && (
+        <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100 space-y-4 animate-in fade-in duration-200">
+          <div>
+            <h4 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+              <Ruler className="w-4 h-4 text-blue-600 shrink-0" /> Ukuran Kertas Nota
+            </h4>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Pilih ukuran dan orientasi kertas untuk pratinjau nota, cetak printer, ekspor PDF, dan JPG.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {(
+              [
+                {
+                  id: 'A4',
+                  label: 'A4',
+                  desc: (settings.paperOrientation || 'portrait') === 'landscape' ? '297 × 210 mm' : '210 × 297 mm',
+                },
+                {
+                  id: 'A5',
+                  label: 'A5',
+                  desc: (settings.paperOrientation || 'portrait') === 'landscape' ? '210 × 148 mm' : '148 × 210 mm',
+                },
+                { id: 'Thermal', label: '80mm', desc: 'Thermal 80 mm' },
+                { id: 'Thermal50', label: '50mm', desc: 'Thermal 50 mm' },
+                { id: 'Custom', label: 'Custom', desc: 'Ukuran Bebas (mm)' },
+              ] as Array<{ id: PaperSize; label: string; desc: string }>
+            ).map((item) => {
+              const active = (settings.paperSize || 'A4') === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setSettings((prev) => ({ ...prev, paperSize: item.id }));
+                    onAddActivityLog(
+                      'Ubah Ukuran Kertas',
+                      `Administrator mengubah ukuran kertas nota menjadi ${item.label} (${item.desc}).`,
+                      'system'
+                    );
+                  }}
+                  className={`text-left rounded-2xl p-3 border-2 transition-all active:scale-[0.98] flex items-center justify-between gap-2 ${
+                    active
+                      ? 'border-blue-600 bg-blue-50/70 shadow-sm'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className={`text-xs font-black ${active ? 'text-blue-700' : 'text-slate-800'}`}>{item.label}</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5 truncate">{item.desc}</p>
+                  </div>
+                  {active && (
+                    <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Orientasi Kertas & Mode Tinggi A4/A5 (berdampingan) */}
+          <div className="pt-2 border-t border-slate-200/60 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Kiri: Orientasi Kertas Portrait & Landscape */}
+            <div className="space-y-2">
+              <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                Orientasi Kertas (Portrait / Landscape)
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                {(
+                  [
+                    {
+                      id: 'portrait',
+                      label: 'Portrait',
+                      desc: 'Tegak / Vertikal',
+                      icon: RectangleVertical,
+                    },
+                    {
+                      id: 'landscape',
+                      label: 'Landscape',
+                      desc: 'Mendatar / Horizontal',
+                      icon: RectangleHorizontal,
+                    },
+                  ] as Array<{
+                    id: PaperOrientation;
+                    label: string;
+                    desc: string;
+                    icon: React.FC<{ className?: string }>;
+                  }>
+                ).map((ori) => {
+                  const Icon = ori.icon;
+                  const active = (settings.paperOrientation || 'portrait') === ori.id;
+                  return (
+                    <button
+                      key={ori.id}
+                      type="button"
+                      onClick={() => {
+                        setSettings((prev) => ({ ...prev, paperOrientation: ori.id }));
+                        onAddActivityLog(
+                          'Ubah Orientasi Kertas',
+                          `Administrator mengubah orientasi kertas menjadi ${ori.label} (${ori.desc}).`,
+                          'system'
+                        );
+                      }}
+                      className={`text-left rounded-2xl p-3 border-2 transition-all active:scale-[0.98] flex items-center justify-between gap-2 ${
+                        active
+                          ? 'border-blue-600 bg-blue-50/70 shadow-sm'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className={`text-xs font-black ${active ? 'text-blue-700' : 'text-slate-800'}`}>{ori.label}</p>
+                          <p className="text-[10px] text-slate-500 truncate">{ori.desc}</p>
+                        </div>
+                      </div>
+                      {active && (
+                        <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Kanan: Tinggi Kertas A4 & A5 Setengah/Ikuti Isi vs Full (khusus Portrait) */}
+            {(() => {
+              const activePaper = settings.paperSize || 'A4';
+              const isPortrait = (settings.paperOrientation || 'portrait') === 'portrait';
+              const isA4OrA5Portrait = isPortrait && (activePaper === 'A4' || activePaper === 'A5');
+              const isFullPage = Boolean(settings.paperFullPage);
+
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      Tinggi Kertas A4 &amp; A5 (Setengah / Full)
+                    </p>
+                    {!isA4OrA5Portrait && (
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                        Khusus A4 / A5 Portrait
+                      </span>
+                    )}
+                  </div>
+                  <div className={`grid grid-cols-2 gap-2.5 ${!isA4OrA5Portrait ? 'opacity-50' : ''}`}>
+                    {[
+                      {
+                        full: false,
+                        label: 'Ikuti Isi Nota',
+                        desc: 'Mati • Sesuai isi nota',
+                        icon: Minimize2,
+                      },
+                      {
+                        full: true,
+                        label: 'Full Kertas',
+                        desc: activePaper === 'A5' ? 'Penuh • 148 × 210 mm' : 'Penuh • 210 × 297 mm',
+                        icon: Maximize2,
+                      },
+                    ].map((opt) => {
+                      const Icon = opt.icon;
+                      const active = isFullPage === opt.full;
+                      return (
+                        <button
+                          key={String(opt.full)}
+                          type="button"
+                          disabled={!isA4OrA5Portrait}
+                          onClick={() => {
+                            setSettings((prev) => ({ ...prev, paperFullPage: opt.full }));
+                            onAddActivityLog(
+                              'Ubah Mode Tinggi Kertas',
+                              `Administrator mengubah tinggi kertas ${activePaper} Portrait menjadi ${opt.label}.`,
+                              'system'
+                            );
+                          }}
+                          className={`text-left rounded-2xl p-3 border-2 transition-all flex items-center justify-between gap-2 ${
+                            isA4OrA5Portrait ? 'active:scale-[0.98]' : 'cursor-not-allowed'
+                          } ${
+                            active
+                              ? 'border-blue-600 bg-blue-50/70 shadow-sm'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className={`text-xs font-black ${active ? 'text-blue-700' : 'text-slate-800'}`}>{opt.label}</p>
+                              <p className="text-[10px] text-slate-500 truncate">{opt.desc}</p>
+                            </div>
+                          </div>
+                          {active && (
+                            <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {(settings.paperSize || 'A4') === 'Custom' && (
+            <div className="bg-white rounded-xl p-3.5 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in duration-200">
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 mb-1.5 uppercase tracking-widest">
+                  {t.width || 'Lebar (mm)'}
+                </label>
+                <input
+                  type="number"
+                  min={30}
+                  max={500}
+                  value={settings.savedCustomSize?.width ?? 100}
+                  onChange={(e) => {
+                    const raw = parseInt(e.target.value, 10);
+                    const width = Number.isNaN(raw) ? 100 : Math.max(30, Math.min(500, raw));
+                    setSettings((prev) => ({
+                      ...prev,
+                      savedCustomSize: {
+                        width,
+                        height: prev.savedCustomSize?.height ?? 150,
+                      },
+                    }));
+                  }}
+                  className="w-full px-3 py-2 bg-slate-50 rounded-lg border border-slate-200 outline-none focus:ring-2 focus:ring-blue-100 font-bold text-slate-900 text-sm shadow-2xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 mb-1.5 uppercase tracking-widest">
+                  {t.height || 'Tinggi (mm)'}
+                </label>
+                <input
+                  type="number"
+                  min={30}
+                  max={500}
+                  value={settings.savedCustomSize?.height ?? 150}
+                  onChange={(e) => {
+                    const raw = parseInt(e.target.value, 10);
+                    const height = Number.isNaN(raw) ? 150 : Math.max(30, Math.min(500, raw));
+                    setSettings((prev) => ({
+                      ...prev,
+                      savedCustomSize: {
+                        width: prev.savedCustomSize?.width ?? 100,
+                        height,
+                      },
+                    }));
+                  }}
+                  className="w-full px-3 py-2 bg-slate-50 rounded-lg border border-slate-200 outline-none focus:ring-2 focus:ring-blue-100 font-bold text-slate-900 text-sm shadow-2xs"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Ukuran Kertas Thermal Khusus Mode Thermal USB / Thermal Bluetooth */}
+      {isThermalMode && (
+        <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100 space-y-3 animate-in fade-in duration-200">
+          <div>
+            <h4 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+              <Ruler className="w-4 h-4 text-blue-600 shrink-0" /> Ukuran Kertas Thermal
+            </h4>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Atur lebar gulungan kertas thermal dan pemotongan otomatis untuk printer struk USB / Bluetooth.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { val: 58 as const, label: '58mm (32 kol)' },
+                { val: 80 as const, label: '80mm (48 kol)' },
+              ].map((w) => {
+                const active = (cfg.thermalWidth || 58) === w.val;
+                return (
+                  <button
+                    key={w.val}
+                    type="button"
+                    onClick={() => updateConfig({ thermalWidth: w.val })}
+                    className={`px-3.5 py-2 rounded-xl border-2 text-xs font-black transition-all inline-flex items-center gap-2 ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/70 text-blue-700 shadow-2xs'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <span>{w.label}</span>
+                    {active && <Check className="w-3.5 h-3.5 text-blue-600 stroke-[3]" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-slate-700 select-none bg-white px-3 py-2 rounded-xl border border-slate-200">
+              <input
+                type="checkbox"
+                checked={cfg.autoCut !== false}
+                onChange={(e) => updateConfig({ autoCut: e.target.checked })}
+                className="w-4 h-4 accent-blue-600 rounded"
+              />
+              Potong Kertas Otomatis (Auto-Cut)
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Portal test print slip outside #root so @media print can print it cleanly */}
       {typeof document !== 'undefined' &&

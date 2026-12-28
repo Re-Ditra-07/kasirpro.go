@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { StoreSettings, Transaction, Product, ActivityLog } from '../types';
+import { hasActiveDepositBalance } from '../utils/deposit';
+import { DatabaseLocationStatus, DatabasePayload } from '../utils/databaseStorage';
+import DatabaseLocationSection from './DatabaseLocationSection';
 import { 
   Lock, 
   Key, 
@@ -12,10 +15,11 @@ import {
   AlertTriangle,
   Download,
   Upload,
-  Cloud,
   Database,
   RefreshCw,
-  FileJson
+  FileJson,
+  Package,
+  TrendingUp
 } from 'lucide-react';
 
 interface SecuritySettingsProps {
@@ -25,11 +29,15 @@ interface SecuritySettingsProps {
   onAddActivityLog: (action: string, details: string, category: 'product' | 'transaction' | 'system') => void;
   transactions: Transaction[];
   onDeleteVoidedTransactionsByMonth: (yearMonth: string) => void;
+  onDeleteAllVoidedTransactions: () => void;
   products: Product[];
   setProducts: React.Dispatch<React.SetStateAction<Product[]>>;
   setTransactions: React.Dispatch<React.SetStateAction<Transaction[]>>;
   setActivityLogs: React.Dispatch<React.SetStateAction<ActivityLog[]>>;
   activityLogs: ActivityLog[];
+  dbStatus: DatabaseLocationStatus | null;
+  onDbStatusChange: (status: DatabaseLocationStatus) => void;
+  onApplyLoadedData: (data: DatabasePayload, sourceLabel: string) => void;
   t: any;
 }
 
@@ -40,29 +48,37 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
   onAddActivityLog,
   transactions,
   onDeleteVoidedTransactionsByMonth,
+  onDeleteAllVoidedTransactions,
   products,
   setProducts,
   setTransactions,
   setActivityLogs,
   activityLogs,
+  dbStatus,
+  onDbStatusChange,
+  onApplyLoadedData,
   t
 }) => {
   const [password, setPassword] = useState(settings.adminPassword || '1234');
   const [showPassword, setShowPassword] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // Stock edit security states
+  // Stock edit & delete security states
   const [enableEditStock, setEnableEditStock] = useState(settings.enableEditStockPassword || false);
   const [editStockPass, setEditStockPass] = useState(settings.editStockPassword || '4321');
   const [showEditStockPass, setShowEditStockPass] = useState(false);
+  const [enableDeleteStock, setEnableDeleteStock] = useState(settings.enableDeleteStockPassword !== false);
   const [saveStockSuccess, setSaveStockSuccess] = useState(false);
+  const [menuAccessSavedMsg, setMenuAccessSavedMsg] = useState<string | null>(null);
 
-  // States for deleting voided invoices by month
-  const [selectedMonthToDelete, setSelectedMonthToDelete] = useState<string | null>(null);
-  const [selectedMonthCount, setSelectedMonthCount] = useState<number>(0);
+  // States for deleting voided invoices (per month or all)
+  const [deleteTarget, setDeleteTarget] = useState<
+    { type: 'month'; yearMonth: string; count: number } | { type: 'all'; count: number } | null
+  >(null);
   const [isVerifyOpen, setIsVerifyOpen] = useState(false);
   const [verifyPassword, setVerifyPassword] = useState('');
   const [verifyError, setVerifyError] = useState('');
+  const [deleteVoidSuccessMsg, setDeleteVoidSuccessMsg] = useState<string | null>(null);
 
   // Backup & Restore states
   const [importError, setImportError] = useState<string | null>(null);
@@ -105,7 +121,7 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
         'Administrator mengekspor cadangan database lengkap ke file JSON',
         'system'
       );
-      alert('Pencadangan berhasil! File JSON telah diunduh. Anda bisa menyimpannya ke Google Drive, OneDrive, atau penyimpanan cloud Anda.');
+      alert('Pencadangan berhasil! File cadangan JSON telah diunduh.');
     } catch (err) {
       console.error(err);
       alert('Gagal mengekspor cadangan.');
@@ -161,47 +177,21 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
     e.preventDefault();
     if (restorePassword === (settings.adminPassword || '1234')) {
       if (pendingBackupData) {
-        // Update states
-        if (pendingBackupData.products) setProducts(pendingBackupData.products);
-        if (pendingBackupData.transactions) setTransactions(pendingBackupData.transactions);
-        if (pendingBackupData.settings) setSettings(pendingBackupData.settings);
-        
-        // Combine logs
-        const restoreLog: ActivityLog = {
-          id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          timestamp: new Date().toLocaleString('id-ID', {
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          }),
-          action: 'Impor Cadangan',
-          details: 'Berhasil memulihkan database lengkap dari file cadangan JSON',
-          category: 'system'
-        };
-        
-        const newLogs = pendingBackupData.activityLogs 
-          ? [restoreLog, ...pendingBackupData.activityLogs]
-          : [restoreLog];
-        setActivityLogs(newLogs);
-
-        // Save directly to localStorage to guarantee instant persistence
-        localStorage.setItem('kasir_pro_products', JSON.stringify(pendingBackupData.products));
-        localStorage.setItem('kasir_pro_history', JSON.stringify(pendingBackupData.transactions));
-        localStorage.setItem('kasir_pro_settings', JSON.stringify(pendingBackupData.settings));
-        localStorage.setItem('kasir_pro_activity_logs', JSON.stringify(newLogs));
+        onApplyLoadedData(
+          {
+            products: pendingBackupData.products || [],
+            transactions: pendingBackupData.transactions || [],
+            settings: pendingBackupData.settings,
+            activityLogs: pendingBackupData.activityLogs,
+          },
+          'Impor Cadangan Manual (.json)'
+        );
 
         setImportSuccess(true);
         setIsRestoreConfirmOpen(false);
         setPendingBackupData(null);
         setRestorePassword('');
-
-        // Reload page after a short timeout to make sure everything initializes cleanly with the new data
-        setTimeout(() => {
-          window.location.reload();
-        }, 1500);
+        setTimeout(() => setImportSuccess(false), 4000);
       }
     } else {
       setRestorePassError('Password salah! Verifikasi keamanan gagal.');
@@ -240,12 +230,13 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
     setSettings(prev => ({
       ...prev,
       enableEditStockPassword: enableEditStock,
-      editStockPassword: editStockPass.trim()
+      editStockPassword: editStockPass.trim(),
+      enableDeleteStockPassword: enableDeleteStock
     }));
 
     onAddActivityLog(
       'Ubah Keamanan Stok',
-      `Administrator mengatur keamanan edit stok menjadi: ${enableEditStock ? 'Aktif' : 'Nonaktif'}.`,
+      `Administrator mengatur sandi edit stok: ${enableEditStock ? 'Aktif' : 'Nonaktif'}, dan password hapus produk: ${enableDeleteStock ? 'Aktif' : 'Nonaktif'}.`,
       'system'
     );
 
@@ -253,8 +244,47 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
     setTimeout(() => setSaveStockSuccess(false), 3000);
   };
 
-  // Filter out only voided transactions
-  const voidedTransactions = (transactions || []).filter(t => t.status === 'Voided');
+  const handleToggleDeleteStockPassword = () => {
+    const nextVal = !enableDeleteStock;
+    setEnableDeleteStock(nextVal);
+    setSettings(prev => ({
+      ...prev,
+      enableDeleteStockPassword: nextVal
+    }));
+    onAddActivityLog(
+      'Ubah Password Hapus Produk',
+      `Administrator mengatur password hapus produk menjadi: ${nextVal ? 'Aktif' : 'Nonaktif'}.`,
+      'system'
+    );
+    setSaveStockSuccess(true);
+    setTimeout(() => setSaveStockSuccess(false), 2500);
+  };
+
+  const handleToggleMenuVisibility = (menu: 'inventory' | 'sales_traffic') => {
+    if (menu === 'inventory') {
+      const nextVal = !settings.showInventoryToCashier;
+      setSettings(prev => ({ ...prev, showInventoryToCashier: nextVal }));
+      onAddActivityLog(
+        'Ubah Akses Menu Stok',
+        `Menu Stok Barang untuk non-owner diatur menjadi: ${nextVal ? 'Tampil' : 'Disembunyikan (Hanya Owner)'}.`,
+        'system'
+      );
+      setMenuAccessSavedMsg(`Menu Stok Barang kini ${nextVal ? 'ditampilkan ke kasir' : 'hanya tampil saat login Owner'}.`);
+    } else {
+      const nextVal = !settings.showSalesTrafficToCashier;
+      setSettings(prev => ({ ...prev, showSalesTrafficToCashier: nextVal }));
+      onAddActivityLog(
+        'Ubah Akses Menu Grafik Penjualan',
+        `Menu Grafik Penjualan untuk non-owner diatur menjadi: ${nextVal ? 'Tampil' : 'Disembunyikan (Hanya Owner)'}.`,
+        'system'
+      );
+      setMenuAccessSavedMsg(`Menu Grafik Penjualan kini ${nextVal ? 'ditampilkan ke kasir' : 'hanya tampil saat login Owner'}.`);
+    }
+    setTimeout(() => setMenuAccessSavedMsg(null), 3000);
+  };
+
+  // Filter out only voided transactions (never include refund notes with active deposit)
+  const voidedTransactions = (transactions || []).filter(t => t.status === 'Voided' && !hasActiveDepositBalance(t));
 
   // Extract unique months (YYYY-MM)
   const uniqueVoidedMonths: string[] = Array.from(new Set(
@@ -276,8 +306,14 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
   };
 
   const handleTriggerDeleteVoided = (yearMonth: string, count: number) => {
-    setSelectedMonthToDelete(yearMonth);
-    setSelectedMonthCount(count);
+    setDeleteTarget({ type: 'month', yearMonth, count });
+    setIsVerifyOpen(true);
+    setVerifyPassword('');
+    setVerifyError('');
+  };
+
+  const handleTriggerDeleteAllVoided = (count: number) => {
+    setDeleteTarget({ type: 'all', count });
     setIsVerifyOpen(true);
     setVerifyPassword('');
     setVerifyError('');
@@ -285,26 +321,41 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
 
   const handleConfirmDeleteVoided = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!deleteTarget) return;
+
     if (verifyPassword === (settings.adminPassword || '1234')) {
-      if (selectedMonthToDelete) {
-        onDeleteVoidedTransactionsByMonth(selectedMonthToDelete);
-        
+      if (deleteTarget.type === 'all') {
+        onDeleteAllVoidedTransactions();
         onAddActivityLog(
-          'Hapus Nota Batal',
-          `Menghapus permanen sebanyak ${selectedMonthCount} nota batal untuk bulan ${getMonthLabel(selectedMonthToDelete)}`,
+          'Hapus Semua Nota Batal',
+          `Menghapus permanen seluruh ${deleteTarget.count} nota batal dari semua bulan.`,
           'transaction'
         );
-        
-        setIsVerifyOpen(false);
-        setSelectedMonthToDelete(null);
-        setVerifyPassword('');
-        setVerifyError('');
+        setDeleteVoidSuccessMsg(`Berhasil menghapus permanen semua ${deleteTarget.count} nota batal.`);
+      } else {
+        onDeleteVoidedTransactionsByMonth(deleteTarget.yearMonth);
+        onAddActivityLog(
+          'Hapus Nota Batal',
+          `Menghapus permanen sebanyak ${deleteTarget.count} nota batal untuk bulan ${getMonthLabel(deleteTarget.yearMonth)}`,
+          'transaction'
+        );
+        setDeleteVoidSuccessMsg(
+          `Berhasil menghapus ${deleteTarget.count} nota batal bulan ${getMonthLabel(deleteTarget.yearMonth)}.`
+        );
       }
+
+      setTimeout(() => setDeleteVoidSuccessMsg(null), 4000);
+      setIsVerifyOpen(false);
+      setDeleteTarget(null);
+      setVerifyPassword('');
+      setVerifyError('');
     } else {
       setVerifyError('Password salah! Verifikasi keamanan gagal.');
       onAddActivityLog(
-        'Gagal Hapus Nota Batal',
-        `Gagal memverifikasi tindakan penghapusan nota batal bulan ${selectedMonthToDelete ? getMonthLabel(selectedMonthToDelete) : ''} karena password salah.`,
+        deleteTarget.type === 'all' ? 'Gagal Hapus Semua Nota Batal' : 'Gagal Hapus Nota Batal',
+        deleteTarget.type === 'all'
+          ? 'Gagal memverifikasi tindakan penghapusan seluruh nota batal karena password salah.'
+          : `Gagal memverifikasi tindakan penghapusan nota batal bulan ${getMonthLabel(deleteTarget.yearMonth)} karena password salah.`,
         'system'
       );
     }
@@ -377,9 +428,9 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
             <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest">Keamanan Operasional & Stok</h3>
           </div>
 
-          <form onSubmit={handleSaveStockSecurity} className="space-y-4 max-w-md">
-            {/* Toggle Switch */}
-            <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-xl border border-slate-100">
+          <form onSubmit={handleSaveStockSecurity} className="space-y-4 max-w-lg">
+            {/* Toggle Switch: Edit Stok */}
+            <div className="flex items-center justify-between gap-4 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
               <div>
                 <p className="text-xs font-bold text-slate-800">Sandi Pengubahan Stok</p>
                 <p className="text-[9px] text-slate-400 mt-0.5 font-medium leading-tight">
@@ -426,6 +477,36 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
               </div>
             )}
 
+            {/* Toggle Switch: Password Hapus Produk */}
+            <div className="flex items-center justify-between gap-4 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-bold text-slate-800">Password Hapus Produk</p>
+                  <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                    enableDeleteStock ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
+                  }`}>
+                    {enableDeleteStock ? 'Aktif' : 'Mati'}
+                  </span>
+                </div>
+                <p className="text-[9px] text-slate-400 mt-0.5 font-medium leading-tight">
+                  Minta verifikasi Password Administrator saat menghapus produk atau jasa dari stok.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleDeleteStockPassword}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                  enableDeleteStock ? 'bg-blue-600' : 'bg-slate-200'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                    enableDeleteStock ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
             <div className="flex items-center gap-3 pt-1">
               <button
                 type="submit"
@@ -442,7 +523,96 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
           </form>
         </section>
 
-        {/* Seksi 3: Hapus Nota Batal Berdasarkan Bulan */}
+        {/* Seksi Akses Menu Kasir / Non-Owner */}
+        <section className="space-y-4 border-t border-slate-100 pt-5">
+          <div className="flex items-center gap-2.5 border-b border-slate-50 pb-2">
+            <Eye className="w-5 h-5 text-slate-500 shrink-0" />
+            <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest">Visibilitas Menu (Mode Kasir / Tanpa Login Owner)</h3>
+          </div>
+
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            Atur apakah menu <b>Stok Barang</b> dan <b>Grafik Penjualan</b> tetap muncul tanpa login Owner. Jika dimatikan, kedua menu ini hanya akan tampil saat Owner login dan menu standar hanya berisi <b>Dashboard</b>, <b>Kasir</b>, dan <b>Riwayat</b>.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl">
+            <div className="flex items-center justify-between gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
+              <div className="flex items-start gap-2.5">
+                <div className="p-2 rounded-lg bg-blue-50 text-blue-600 shrink-0 mt-0.5">
+                  <Package className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-bold text-slate-800">Menu Stok Barang</p>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                      settings.showInventoryToCashier ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                    }`}>
+                      {settings.showInventoryToCashier ? 'Tampil' : 'Hanya Owner'}
+                    </span>
+                  </div>
+                  <p className="text-[9px] text-slate-400 mt-0.5 font-medium leading-tight">
+                    Tampilkan menu Stok Barang di sidebar saat belum login Owner.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleToggleMenuVisibility('inventory')}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                  settings.showInventoryToCashier ? 'bg-blue-600' : 'bg-slate-200'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                    settings.showInventoryToCashier ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
+              <div className="flex items-start gap-2.5">
+                <div className="p-2 rounded-lg bg-indigo-50 text-indigo-600 shrink-0 mt-0.5">
+                  <TrendingUp className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-bold text-slate-800">Menu Grafik Penjualan</p>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                      settings.showSalesTrafficToCashier ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                    }`}>
+                      {settings.showSalesTrafficToCashier ? 'Tampil' : 'Hanya Owner'}
+                    </span>
+                  </div>
+                  <p className="text-[9px] text-slate-400 mt-0.5 font-medium leading-tight">
+                    Tampilkan menu Grafik Penjualan di sidebar saat belum login Owner.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleToggleMenuVisibility('sales_traffic')}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                  settings.showSalesTrafficToCashier ? 'bg-blue-600' : 'bg-slate-200'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                    settings.showSalesTrafficToCashier ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {menuAccessSavedMsg && (
+            <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 animate-in fade-in duration-200">
+              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{menuAccessSavedMsg}</span>
+            </div>
+          )}
+        </section>
+
+        {/* Seksi 3: Hapus Nota Batal */}
         <section className="space-y-4 border-t border-slate-100 pt-5">
           <div className="flex items-center gap-2.5 border-b border-slate-50 pb-2">
             <Trash2 className="w-5 h-5 text-slate-500 shrink-0" />
@@ -450,30 +620,61 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
           </div>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            Hapus riwayat nota yang telah dibatalkan (Voided) secara permanen berdasarkan bulan tertentu untuk merapikan database transaksi Anda.
+            Hapus riwayat nota yang telah dibatalkan (Voided) secara permanen per bulan atau seluruhnya sekaligus untuk merapikan database transaksi Anda.
           </p>
 
-          {uniqueVoidedMonths.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {uniqueVoidedMonths.map(ym => {
-                const count = voidedTransactions.filter(t => t.date.startsWith(ym)).length;
-                return (
-                  <div key={ym} className="bg-slate-50/50 border border-slate-100 rounded-xl p-3 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="font-bold text-slate-800 text-sm">{getMonthLabel(ym)}</p>
-                      <p className="text-[10px] text-amber-600 font-bold mt-0.5 flex items-center gap-1">
-                        <Ban className="w-4 h-4 text-amber-500 shrink-0" /> {count} Nota Batal
-                      </p>
+          {deleteVoidSuccessMsg && (
+            <div className="bg-emerald-50 text-emerald-700 text-xs p-3 rounded-xl border border-emerald-100 flex items-center gap-2 font-bold animate-in fade-in duration-200">
+              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{deleteVoidSuccessMsg}</span>
+            </div>
+          )}
+
+          {voidedTransactions.length > 0 ? (
+            <div className="space-y-3">
+              {/* Hapus Semua Nota Batal */}
+              <div className="bg-red-50/70 border border-red-100 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                    <Ban className="w-4 h-4 text-red-500 shrink-0" />
+                    Total Semua Nota Batal: {voidedTransactions.length} Nota
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    Hapus permanen seluruh riwayat nota batal dari semua bulan sekaligus.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleTriggerDeleteAllVoided(voidedTransactions.length)}
+                  className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-lg shadow-sm transition-all active:scale-95 inline-flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Hapus Semua Nota Batal
+                </button>
+              </div>
+
+              {/* Hapus Per Bulan */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {uniqueVoidedMonths.map(ym => {
+                  const count = voidedTransactions.filter(t => t.date.startsWith(ym)).length;
+                  return (
+                    <div key={ym} className="bg-slate-50/50 border border-slate-100 rounded-xl p-3 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-bold text-slate-800 text-sm">{getMonthLabel(ym)}</p>
+                        <p className="text-[10px] text-amber-600 font-bold mt-0.5 flex items-center gap-1">
+                          <Ban className="w-4 h-4 text-amber-500 shrink-0" /> {count} Nota Batal
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerDeleteVoided(ym, count)}
+                        className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs rounded-lg transition-all"
+                      >
+                        Hapus Nota
+                      </button>
                     </div>
-                    <button
-                      onClick={() => handleTriggerDeleteVoided(ym, count)}
-                      className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs rounded-lg transition-all"
-                    >
-                      Hapus Nota
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <div className="bg-slate-50 rounded-xl p-5 text-center border border-dashed border-slate-200">
@@ -482,7 +683,19 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
           )}
         </section>
 
-        {/* Seksi 4: Pencadangan & Pemulihan (Backup & Restore) */}
+        {/* Seksi 4: Lokasi Database */}
+        <DatabaseLocationSection
+          products={products}
+          transactions={transactions}
+          settings={settings}
+          activityLogs={activityLogs}
+          dbStatus={dbStatus}
+          onDbStatusChange={onDbStatusChange}
+          onApplyLoadedData={onApplyLoadedData}
+          onAddActivityLog={onAddActivityLog}
+        />
+
+        {/* Seksi 5: Pencadangan & Pemulihan (Backup & Restore) */}
         <section className="space-y-4 border-t border-slate-100 pt-5">
           <div className="flex items-center gap-2.5 border-b border-slate-50 pb-2">
             <Database className="w-5 h-5 text-slate-500 shrink-0" />
@@ -490,7 +703,7 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
           </div>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            Amankan data transaksi, produk, log, dan pengaturan toko Anda dengan mengunduh file cadangan manual. File cadangan ini dapat Anda simpan dengan aman atau unggah ke penyimpanan cloud (seperti <b>OneDrive</b>, <b>Google Drive</b>, <b>iCloud</b>, dsb) untuk sinkronisasi antar perangkat.
+            Amankan data transaksi, produk, log, dan pengaturan toko Anda dengan mengunduh file cadangan manual atau memulihkannya kapan saja dari file cadangan JSON.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-1">
@@ -558,26 +771,10 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
 
           {importSuccess && (
             <div className="bg-emerald-50 text-emerald-700 text-xs p-3 rounded-xl border border-emerald-100 flex items-center gap-2 font-medium">
-              <RefreshCw className="w-4 h-4 text-emerald-500 shrink-0 animate-spin" />
-              <span>Berhasil memulihkan database! Aplikasi sedang memuat ulang halaman...</span>
+              <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+              <span>Berhasil memulihkan database! Seluruh data aplikasi telah diperbarui.</span>
             </div>
           )}
-
-          {/* Cloud Sync Info Guide */}
-          <div className="bg-gradient-to-br from-slate-50 to-blue-50/20 border border-blue-100/50 rounded-2xl p-4 space-y-2.5 mt-2">
-            <div className="flex items-center gap-2 text-slate-800">
-              <Cloud className="w-4.5 h-4.5 text-blue-500 shrink-0" />
-              <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">Petunjuk Sinkronisasi Cloud (OneDrive / Google Drive)</h4>
-            </div>
-            <p className="text-[10px] text-slate-500 leading-relaxed">
-              Karena KasirPro Elite beroperasi penuh secara lokal (Offline-First) untuk performa instan dan keamanan privasi maksimal, sinkronisasi cloud dilakukan secara mandiri menggunakan file cadangan:
-            </p>
-            <ul className="text-[10px] text-slate-500 space-y-1 pl-4 list-disc font-medium leading-relaxed">
-              <li><b>Langkah 1:</b> Klik tombol <b>Unduh File Cadangan</b> di atas untuk mengekspor database toko Anda ke file JSON.</li>
-              <li><b>Langkah 2:</b> Simpan/unggah file JSON tersebut ke penyimpanan awan pribadi Anda (seperti folder OneDrive atau Google Drive).</li>
-              <li><b>Langkah 3:</b> Di perangkat lain, unduh file JSON dari cloud drive Anda, lalu gunakan tombol <b>Pilih & Impor Cadangan</b> untuk memulihkan seluruh data secara instan!</li>
-            </ul>
-          </div>
         </section>
       </div>
 
@@ -651,7 +848,7 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
       )}
 
       {/* Security Verification Pop-up Modal for Deletion of Voided Invoices */}
-      {isVerifyOpen && (
+      {isVerifyOpen && deleteTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full shadow-2xl border border-slate-100 overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="p-5 text-center space-y-3">
@@ -659,9 +856,13 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
                 <Lock className="w-6 h-6" />
               </div>
               <div className="space-y-1">
-                <h3 className="text-base font-black text-slate-800">Verifikasi Keamanan</h3>
+                <h3 className="text-base font-black text-slate-800">
+                  {deleteTarget.type === 'all' ? 'Hapus Semua Nota Batal' : 'Verifikasi Keamanan'}
+                </h3>
                 <p className="text-xs text-slate-400 leading-normal">
-                  Tindakan ini membutuhkan verifikasi password Administrator untuk menghapus secara permanen {selectedMonthCount} nota batal di bulan {selectedMonthToDelete ? getMonthLabel(selectedMonthToDelete) : ''}.
+                  {deleteTarget.type === 'all'
+                    ? `Tindakan ini membutuhkan verifikasi password Administrator untuk menghapus secara permanen semua ${deleteTarget.count} nota batal dari seluruh bulan.`
+                    : `Tindakan ini membutuhkan verifikasi password Administrator untuk menghapus secara permanen ${deleteTarget.count} nota batal di bulan ${getMonthLabel(deleteTarget.yearMonth)}.`}
                 </p>
               </div>
             </div>
@@ -693,7 +894,7 @@ const SecuritySettings: React.FC<SecuritySettingsProps> = ({
                     setIsVerifyOpen(false);
                     setVerifyPassword('');
                     setVerifyError('');
-                    setSelectedMonthToDelete(null);
+                    setDeleteTarget(null);
                   }}
                   className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-lg transition-all"
                 >

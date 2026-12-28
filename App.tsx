@@ -1,5 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { View, Product, StoreSettings, Transaction, PaperSize, InvoiceType, ActivityLog } from './types';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
@@ -15,6 +16,14 @@ import InvoicePreviewModal from './components/InvoicePreviewModal';
 import { translations } from './translations';
 import defaultLunasStamp from './assets/LUNAS.png';
 import { Lock, AlertTriangle } from 'lucide-react';
+import { hasActiveDepositBalance } from './utils/deposit';
+import {
+  DatabaseLocationStatus,
+  DatabasePayload,
+  getDefaultStoreSettings,
+  isDesktopDatabaseAvailable,
+  mergeStoreSettings,
+} from './utils/databaseStorage';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'kasir_pro_products',
@@ -70,16 +79,17 @@ const App: React.FC = () => {
     };
   }, [isAdminLoggedIn]);
 
-  useEffect(() => {
-    if (!isAdminLoggedIn && ['settings', 'activity_log', 'security'].includes(activeView)) {
-      setActiveView('dashboard');
-    }
-  }, [isAdminLoggedIn, activeView]);
+
 
   const handleDeleteVoidedTransactionsByMonth = (yearMonth: string) => {
     setTransactions(prev => prev.filter(tr => {
+      if (hasActiveDepositBalance(tr)) return true;
       return !(tr.status === 'Voided' && tr.date.startsWith(yearMonth));
     }));
+  };
+
+  const handleDeleteAllVoidedTransactions = () => {
+    setTransactions(prev => prev.filter(tr => hasActiveDepositBalance(tr) || tr.status !== 'Voided'));
   };
   
   const [products, setProducts] = useState<Product[]>(() => {
@@ -122,72 +132,41 @@ const App: React.FC = () => {
   };
 
   const [settings, setSettings] = useState<StoreSettings>(() => {
-    const defaults: StoreSettings = {
-      name: 'Local Store',
-      address: 'Jl. Local No. 123, Provinsi',
-      phone: '0812-3456-7890',
-      bankInfo: 'BCA 123456789 a/n Nama Pemilik',
-      appName: 'KasirPro Elite',
-      logoUrl: '',
-      savedCustomSize: { width: 100, height: 150 },
-      units: ['pcs', 'unit', 'box', 'kg', 'liter'],
-      language: 'id',
-      invoiceLanguage: 'id',
-      slogan: 'PROFIT THROUGH PRECISION',
-      invoiceNotes: 'Barang yang sudah di beli tidak dapat di kembalikan, kecuali bergaransi',
-      adminPassword: '1234',
-      paidStampUrl: DEFAULT_LUNAS_STAMP,
-      enableDelivery: true,
-      enableTax: false,
-      taxRate: 12,
-      enableEditStockPassword: false,
-      editStockPassword: '4321',
-      displayScale: 100,
-      enableWarranty: false,
-      defaultWarrantyDuration: 0,
-      defaultWarrantyUnit: 'day',
-      appTheme: 'default',
-      invoiceTheme: 'default',
-      invoiceThemeColors: {
-        primary: '#1d4ed8',
-        useDualColor: false,
-        secondary: '#0d9488'
-      },
-      printerConfig: {
-        mode: 'browser',
-        autoPrintDirect: true,
-        thermalWidth: 58,
-        autoCut: true,
-        serialBaudRate: 9600
-      }
-    };
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
       if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.name === 'Toko Makmur Jaya') {
-          parsed.name = 'Local Store';
-        }
-        if (parsed.address === 'Jl. Contoh No. 123, Jakarta') {
-          parsed.address = 'Jl. Local No. 123, Provinsi';
-        }
-        if (!parsed.paidStampUrl || parsed.paidStampUrl.startsWith('data:image/svg+xml')) {
-          parsed.paidStampUrl = DEFAULT_LUNAS_STAMP;
-        }
-        return { ...defaults, ...parsed };
+        return mergeStoreSettings(JSON.parse(saved), DEFAULT_LUNAS_STAMP);
       }
-      return defaults;
-    } catch { return defaults; }
+      return getDefaultStoreSettings(DEFAULT_LUNAS_STAMP);
+    } catch {
+      return getDefaultStoreSettings(DEFAULT_LUNAS_STAMP);
+    }
   });
+
+  const [dbStatus, setDbStatus] = useState<DatabaseLocationStatus | null>(null);
+  const [isDbHydrated, setIsDbHydrated] = useState<boolean>(() => !isDesktopDatabaseAvailable());
+  const dbWriteTimerRef = React.useRef<any>(null);
 
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [resetTrigger, setResetTrigger] = useState(0); 
   const [currentTransaction, setCurrentTransaction] = useState<Transaction | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
-  const [paperSize, setPaperSize] = useState<PaperSize>('A4');
+  const paperSize: PaperSize = settings.paperSize || 'A4';
   const [invoiceType, setInvoiceType] = useState<InvoiceType>('main');
 
   const t = translations[settings.language];
+
+  useEffect(() => {
+    if (!isAdminLoggedIn) {
+      if (['settings', 'activity_log', 'security'].includes(activeView)) {
+        setActiveView('dashboard');
+      } else if (activeView === 'inventory' && !settings.showInventoryToCashier) {
+        setActiveView('dashboard');
+      } else if (activeView === 'sales_traffic' && !settings.showSalesTrafficToCashier) {
+        setActiveView('dashboard');
+      }
+    }
+  }, [isAdminLoggedIn, activeView, settings.showInventoryToCashier, settings.showSalesTrafficToCashier]);
 
   const [isSecurityPasswordModalOpen, setIsSecurityPasswordModalOpen] = useState(false);
   const [securityInputPassword, setSecurityInputPassword] = useState('');
@@ -235,9 +214,10 @@ const App: React.FC = () => {
     localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
   }, [settings]);
 
-  // Terapkan skala ukuran tampilan aplikasi (zoom antarmuka)
+  // Terapkan skala ukuran tampilan aplikasi (zoom antarmuka 1% - 150%)
   useEffect(() => {
-    const scale = (settings.displayScale || 100) / 100;
+    const clampedPercent = Math.max(1, Math.min(150, settings.displayScale ?? 100));
+    const scale = clampedPercent / 100;
     if (typeof document !== 'undefined') {
       const root = document.getElementById('root');
       if (root) {
@@ -263,6 +243,117 @@ const App: React.FC = () => {
     localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(activityLogs));
   }, [activityLogs]);
 
+  // Hydrate database from local .exe file (kasirpro_database.json) on startup
+  useEffect(() => {
+    if (!isDesktopDatabaseAvailable() || !window.desktopDatabase) {
+      setIsDbHydrated(true);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await window.desktopDatabase!.read();
+        if (cancelled) return;
+        setDbStatus(res);
+        if (res.ok && res.exists && res.data) {
+          const loadedProducts = Array.isArray(res.data.products) ? res.data.products : [];
+          const loadedTransactions = Array.isArray(res.data.transactions) ? res.data.transactions : [];
+          const loadedSettings = mergeStoreSettings(res.data.settings, DEFAULT_LUNAS_STAMP);
+          const loadedLogs = Array.isArray(res.data.activityLogs) ? res.data.activityLogs : [];
+
+          setProducts(loadedProducts);
+          setTransactions(loadedTransactions);
+          setSettings(loadedSettings);
+          setActivityLogs(loadedLogs);
+
+          localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(loadedProducts));
+          localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(loadedTransactions));
+          localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(loadedSettings));
+          localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(loadedLogs));
+        } else if (res.ok && !res.exists) {
+          const writeRes = await window.desktopDatabase!.write({
+            app: 'KasirPro Elite',
+            version: '1.0',
+            timestamp: new Date().toISOString(),
+            products,
+            transactions,
+            settings,
+            activityLogs,
+          });
+          if (!cancelled && writeRes.ok) {
+            setDbStatus(writeRes);
+          }
+        }
+      } catch (err) {
+        console.error('Gagal membaca database lokal:', err);
+      } finally {
+        if (!cancelled) {
+          setIsDbHydrated(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-sync changes to local .exe database file after hydration
+  useEffect(() => {
+    if (!isDbHydrated || !isDesktopDatabaseAvailable() || !window.desktopDatabase) return;
+    if (dbWriteTimerRef.current) clearTimeout(dbWriteTimerRef.current);
+    dbWriteTimerRef.current = setTimeout(() => {
+      window.desktopDatabase
+        ?.write({
+          app: 'KasirPro Elite',
+          version: '1.0',
+          timestamp: new Date().toISOString(),
+          products,
+          transactions,
+          settings,
+          activityLogs,
+        })
+        .catch((err) => console.error('Gagal menyinkronkan database lokal:', err));
+    }, 150);
+
+    return () => {
+      if (dbWriteTimerRef.current) clearTimeout(dbWriteTimerRef.current);
+    };
+  }, [isDbHydrated, products, transactions, settings, activityLogs]);
+
+  const handleApplyLoadedDatabaseData = (data: DatabasePayload, sourceLabel: string) => {
+    const loadedProducts = Array.isArray(data.products) ? data.products : [];
+    const loadedTransactions = Array.isArray(data.transactions) ? data.transactions : [];
+    const loadedSettings = data.settings
+      ? mergeStoreSettings(data.settings, DEFAULT_LUNAS_STAMP)
+      : settings;
+    const baseLogs = Array.isArray(data.activityLogs) ? data.activityLogs : activityLogs;
+    const loadLog: ActivityLog = {
+      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      timestamp: new Date().toLocaleString('id-ID', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+      action: 'Muat Database',
+      details: `Memuat data aplikasi (${loadedProducts.length} produk, ${loadedTransactions.length} transaksi) dari "${sourceLabel}"`,
+      category: 'system',
+    };
+    const nextLogs = [loadLog, ...baseLogs];
+
+    setProducts(loadedProducts);
+    setTransactions(loadedTransactions);
+    setSettings(loadedSettings);
+    setActivityLogs(nextLogs);
+
+    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(loadedProducts));
+    localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(loadedTransactions));
+    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(loadedSettings));
+    localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(nextLogs));
+  };
+
   const handleResetDatabase = () => {
     if (window.confirm(t.confirm_clear_all)) {
       localStorage.clear();
@@ -280,6 +371,11 @@ const App: React.FC = () => {
 
   const handleDeleteTransaction = (id: string) => {
     const targetId = String(id).trim();
+    const targetTx = transactions.find(tr => String(tr.id).trim() === targetId);
+    if (targetTx && hasActiveDepositBalance(targetTx)) {
+      alert('Nota refund tidak dapat dihapus selama masih memiliki sisa saldo deposit.');
+      return;
+    }
     if (window.confirm("Hapus permanen transaksi ini dari database? Tindakan ini tidak bisa dibatalkan.")) {
       setTransactions(prev => {
         const filtered = prev.filter(tr => String(tr.id).trim() !== targetId);
@@ -342,6 +438,10 @@ const App: React.FC = () => {
     if (!id) return;
     const targetId = String(id).trim();
     const tr = transactions.find(t => String(t.id).trim() === targetId);
+    if (tr && hasActiveDepositBalance(tr)) {
+      alert('Nota refund tidak dapat dibatalkan selama masih memiliki sisa saldo deposit.');
+      return;
+    }
     if (tr) {
       addActivityLog(
         'Transaksi Dibatalkan',
@@ -358,8 +458,35 @@ const App: React.FC = () => {
   };
 
   const handleEditTransaction = (transaction: Transaction) => {
+    if (transaction.isRefund) return;
     setEditingTransaction(transaction);
     setActiveView('cashier');
+  };
+
+  const handleCreateRefund = (refundTx: Transaction) => {
+    if (!refundTx || !refundTx.id) return;
+    const netRefund = Math.max(0, refundTx.total - (refundTx.refundFee || 0));
+    const formattedTotal = new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(netRefund);
+
+    addActivityLog(
+      'Nota Refund Dibuat',
+      `Nota #${refundTx.refundSourceId || '-'} ditukar menjadi Refund #${refundTx.id} a/n "${refundTx.customerName || 'Pelanggan'}" sebesar ${formattedTotal} (${refundTx.refundMethod === 'deposit' ? `Deposit ${refundTx.depositCode}` : 'Cash Tunai'}).`,
+      'transaction'
+    );
+
+    setTransactions(prev => {
+      const sourceId = refundTx.refundSourceId ? String(refundTx.refundSourceId).trim() : '';
+      const filtered = sourceId
+        ? prev.filter(t => String(t.id).trim() !== sourceId)
+        : prev;
+      return [{ ...refundTx }, ...filtered];
+    });
+    setCurrentTransaction(refundTx);
+    setIsPreviewOpen(true);
   };
 
   const handleCompleteTransaction = (tr: Transaction, shouldResetCashier: boolean = true) => {
@@ -369,18 +496,53 @@ const App: React.FC = () => {
     const actionLabel = isEdit ? 'Mengedit Transaksi' : 'Simpan & Selesai';
     const grandTotal = tr.total - (tr.discount || 0) + (tr.tax || 0);
     const formattedTotal = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(grandTotal);
-    const detailLabel = `Transaksi #${tr.id} atas nama "${tr.customerName || 'Pelanggan'}" dengan total ${formattedTotal} berhasil disimpan`;
+    const depositNote = tr.depositUsedAmount && tr.depositUsedAmount > 0
+      ? ` (Potong deposit ${tr.depositUsedCode || ''} sebesar ${new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(tr.depositUsedAmount)})`
+      : '';
+    const detailLabel = `Transaksi #${tr.id} atas nama "${tr.customerName || 'Pelanggan'}" dengan total ${formattedTotal}${depositNote} berhasil disimpan`;
     
     addActivityLog(actionLabel, detailLabel, 'transaction');
 
     setTransactions(prev => {
-      const index = prev.findIndex(t => String(t.id).trim() === String(tr.id).trim());
+      let nextList = prev.map(existing => {
+        if (
+          tr.depositRefundTxId &&
+          tr.depositUsedAmount &&
+          tr.depositUsedAmount > 0 &&
+          String(existing.id).trim() === String(tr.depositRefundTxId).trim()
+        ) {
+          const alreadyRecorded = (existing.depositUsages || []).some(
+            u => String(u.txId).trim() === String(tr.id).trim()
+          );
+          if (!alreadyRecorded) {
+            const currentRem = existing.depositRemainingAmount ?? existing.depositInitialAmount ?? 0;
+            const nextRem = Math.max(0, currentRem - tr.depositUsedAmount);
+            return {
+              ...existing,
+              depositRemainingAmount: nextRem,
+              depositUsages: [
+                ...(existing.depositUsages || []),
+                {
+                  txId: tr.id,
+                  date: tr.date,
+                  amount: tr.depositUsedAmount,
+                  customerName: tr.customerName,
+                },
+              ],
+            };
+          }
+        }
+        return existing;
+      });
+
+      const index = nextList.findIndex(t => String(t.id).trim() === String(tr.id).trim());
       if (index !== -1) {
-        const updated = [...prev];
-        updated[index] = { ...tr };
-        return updated;
+        nextList = [...nextList];
+        nextList[index] = { ...tr };
+      } else {
+        nextList = [{ ...tr }, ...nextList];
       }
-      return [{ ...tr }, ...prev];
+      return nextList;
     });
     
     if (shouldResetCashier) {
@@ -414,7 +576,8 @@ const App: React.FC = () => {
               products={products} 
               transactions={transactions} 
               t={t} 
-              onNavigateToHistory={handleNavigateToHistory} 
+              onNavigateToHistory={handleNavigateToHistory}
+              enableDeposit={settings.enableDeposit !== false}
             />
           )}
           {activeView === 'cashier' && (
@@ -451,12 +614,27 @@ const App: React.FC = () => {
               onDelete={handleDeleteTransaction}
               onEdit={handleEditTransaction}
               onCopy={handleCopyTransaction}
+              onCreateRefund={handleCreateRefund}
               highlightDate={highlightDate}
               onClearHighlight={() => setHighlightDate(null)}
+              enableDeposit={settings.enableDeposit !== false}
               t={t}
             />
           )}
-          {activeView === 'settings' && <Settings settings={settings} setSettings={setSettings} t={t} onAddActivityLog={addActivityLog} />}
+          {activeView === 'settings' && (
+            <Settings
+              settings={settings}
+              setSettings={setSettings}
+              t={t}
+              onAddActivityLog={addActivityLog}
+              products={products}
+              transactions={transactions}
+              activityLogs={activityLogs}
+              dbStatus={dbStatus}
+              onDbStatusChange={setDbStatus}
+              onApplyLoadedData={handleApplyLoadedDatabaseData}
+            />
+          )}
           {activeView === 'activity_log' && (
             <ActivityLogView 
               logs={activityLogs} 
@@ -492,11 +670,15 @@ const App: React.FC = () => {
               onAddActivityLog={addActivityLog}
               transactions={transactions}
               onDeleteVoidedTransactionsByMonth={handleDeleteVoidedTransactionsByMonth}
+              onDeleteAllVoidedTransactions={handleDeleteAllVoidedTransactions}
               products={products}
               setProducts={setProducts}
               setTransactions={setTransactions}
               setActivityLogs={setActivityLogs}
               activityLogs={activityLogs}
+              dbStatus={dbStatus}
+              onDbStatusChange={setDbStatus}
+              onApplyLoadedData={handleApplyLoadedDatabaseData}
               t={t}
             />
           )}
@@ -510,19 +692,23 @@ const App: React.FC = () => {
           )}
         </div>
       </main>
-      <div id="print-area" className="hidden print:block">
-        {currentTransaction && (
-          <PrintInvoice
-            transaction={currentTransaction}
-            settings={settings}
-            paperSize={paperSize}
-            invoiceType={settings.enableDelivery === false ? 'main' : invoiceType}
-            customWidth={settings.savedCustomSize?.width}
-            customHeight={settings.savedCustomSize?.height}
-            t={t}
-          />
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div id="print-area" className="hidden print:block">
+            {currentTransaction && (
+              <PrintInvoice
+                transaction={currentTransaction}
+                settings={settings}
+                paperSize={paperSize}
+                invoiceType={settings.enableDelivery === false ? 'main' : invoiceType}
+                customWidth={settings.savedCustomSize?.width}
+                customHeight={settings.savedCustomSize?.height}
+                t={t}
+              />
+            )}
+          </div>,
+          document.body
         )}
-      </div>
       {currentTransaction && (
         <InvoicePreviewModal
           isOpen={isPreviewOpen}
@@ -545,7 +731,6 @@ const App: React.FC = () => {
           settings={settings}
           setSettings={setSettings}
           paperSize={paperSize}
-          onPaperSizeChange={setPaperSize}
           invoiceType={invoiceType}
           onInvoiceTypeChange={setInvoiceType}
           t={t}

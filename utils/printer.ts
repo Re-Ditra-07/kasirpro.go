@@ -1,10 +1,10 @@
-import qz from 'qz-tray';
-import { InvoiceType, PaperSize, PrinterConfig, StoreSettings, Transaction } from '../types';
+import { InvoiceType, PaperOrientation, PaperSize, PrinterConfig, StoreSettings, Transaction } from '../types';
 import { calculateWarrantyExpiry, formatWarrantyDate, formatWarrantyDuration } from './warranty';
+import { resolvePaperDimensions } from './paper';
+import { cleanCustomerName } from './deposit';
 
 // Keep live hardware handles in module memory so connections stay active across views
 let activeUsbDevice: any = null;
-let activeSerialPort: any = null;
 let activeBluetoothDevice: any = null;
 let activeBluetoothCharacteristic: any = null;
 
@@ -20,7 +20,6 @@ const BT_PRINTER_SERVICES = [
 export interface PrinterSupport {
   desktop: boolean;
   webusb: boolean;
-  webserial: boolean;
   webbluetooth: boolean;
   isSecureContext: boolean;
 }
@@ -34,7 +33,6 @@ export function getPrinterApiSupport(): PrinterSupport {
   return {
     desktop: isDesktopApp(),
     webusb: Boolean(nav.usb),
-    webserial: Boolean(nav.serial),
     webbluetooth: Boolean(nav.bluetooth),
     isSecureContext: typeof window !== 'undefined' ? window.isSecureContext : false,
   };
@@ -42,20 +40,16 @@ export function getPrinterApiSupport(): PrinterSupport {
 
 export interface LivePrinterState {
   desktopAvailable: boolean;
-  qzConnected: boolean;
   usbConnectedName: string | null;
-  serialConnected: boolean;
   bluetoothConnectedName: string | null;
 }
 
 export function getLivePrinterState(): LivePrinterState {
   return {
     desktopAvailable: isDesktopApp(),
-    qzConnected: Boolean(qz?.websocket?.isActive?.()),
     usbConnectedName: activeUsbDevice?.opened
       ? activeUsbDevice.productName || `USB Printer (${activeUsbDevice.vendorId}:${activeUsbDevice.productId})`
       : null,
-    serialConnected: Boolean(activeSerialPort && activeSerialPort.writable),
     bluetoothConnectedName:
       activeBluetoothDevice?.gatt?.connected && activeBluetoothCharacteristic
         ? activeBluetoothDevice.name || 'Printer Bluetooth'
@@ -76,40 +70,45 @@ export async function listDesktopPrinters(): Promise<DesktopPrinterInfo[]> {
 
 export async function printImageViaDesktop(
   printerName: string | undefined,
-  dataUrl: string,
+  dataUrlOrList: string | string[],
   paperSize: PaperSize,
   silent: boolean,
   customWidth?: number,
-  customHeight?: number
+  customHeight?: number,
+  orientation: PaperOrientation = 'portrait',
+  paperFullPage: boolean = false
 ): Promise<void> {
   if (!window.desktopPrinter) {
     throw new Error('Fitur driver Windows otomatis hanya tersedia di aplikasi Desktop (.EXE).');
   }
 
-  const widthMm =
-    paperSize === 'A4'
-      ? 210
-      : paperSize === 'A5'
-      ? 148
-      : paperSize === 'Thermal'
-      ? 80
-      : paperSize === 'Thermal50'
-      ? 50
-      : customWidth || 100;
+  const images = Array.isArray(dataUrlOrList) ? dataUrlOrList : [dataUrlOrList];
+  const isThermalRoll = paperSize === 'Thermal' || paperSize === 'Thermal50';
+  const dims = resolvePaperDimensions(paperSize, orientation, customWidth, customHeight, paperFullPage);
+  const pageSizeCss = isThermalRoll ? `${dims.widthMm}mm auto` : `${dims.widthMm}mm ${dims.heightMm}mm`;
+
+  const pagesHtml = images
+    .map(
+      (src, idx) =>
+        `<div class="${idx < images.length - 1 ? 'sheet sheet-break' : 'sheet'}"><img src="${src}" alt="Nota Hal ${idx + 1}" /></div>`
+    )
+    .join('');
 
   const html = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
   <style>
-    @page { size: ${widthMm}mm auto; margin: 0; }
+    @page { size: ${pageSizeCss}; margin: 0; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { background: #ffffff; width: 100%; }
+    .sheet { width: 100%; }
+    .sheet-break { page-break-after: always; break-after: page; }
     img { width: 100%; height: auto; display: block; }
   </style>
 </head>
 <body>
-  <img src="${dataUrl}" alt="Nota" />
+  ${pagesHtml}
 </body>
 </html>`;
 
@@ -117,6 +116,8 @@ export async function printImageViaDesktop(
     html,
     deviceName: printerName || undefined,
     silent,
+    widthMm: dims.widthMm,
+    heightMm: isThermalRoll ? undefined : dims.heightMm,
   });
 
   if (!result.ok) {
@@ -204,109 +205,6 @@ export function triggerBrowserTestPrint(): void {
   }, 120);
 }
 
-// =========================================================================
-// 1. QZ TRAY — Direct OS Printer Driver Discovery & Silent Printing
-// =========================================================================
-
-export async function connectQzAndListPrinters(): Promise<{
-  printers: string[];
-  defaultPrinter: string | null;
-}> {
-  if (!qz.websocket.isActive()) {
-    await qz.websocket.connect({ retries: 1, delay: 1 });
-  }
-
-  const found = await qz.printers.find();
-  const printers = Array.isArray(found) ? found : found ? [found] : [];
-
-  let defaultPrinter: string | null = null;
-  try {
-    defaultPrinter = await qz.printers.getDefault();
-  } catch {
-    defaultPrinter = printers[0] || null;
-  }
-
-  return { printers, defaultPrinter };
-}
-
-export async function disconnectQz(): Promise<void> {
-  if (qz.websocket.isActive()) {
-    await qz.websocket.disconnect();
-  }
-}
-
-export async function printImageViaQz(
-  printerName: string,
-  dataUrl: string,
-  paperSize: PaperSize,
-  customWidth?: number,
-  customHeight?: number
-): Promise<void> {
-  if (!qz.websocket.isActive()) {
-    await qz.websocket.connect({ retries: 1, delay: 1 });
-  }
-
-  const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-
-  const sizeOption: Record<string, any> =
-    paperSize === 'A4'
-      ? { size: { width: 210, height: 297 }, units: 'mm', margins: 0 }
-      : paperSize === 'A5'
-      ? { size: { width: 148, height: 210 }, units: 'mm', margins: 0 }
-      : paperSize === 'Thermal'
-      ? { size: { width: 80, height: 297 }, units: 'mm', margins: 0, scaleContent: true }
-      : paperSize === 'Thermal50'
-      ? { size: { width: 50, height: 297 }, units: 'mm', margins: 0, scaleContent: true }
-      : {
-          size: { width: customWidth || 100, height: customHeight || 150 },
-          units: 'mm',
-          margins: 0,
-        };
-
-  const config = qz.configs.create(printerName, {
-    ...sizeOption,
-    scaleContent: true,
-    rasterize: false,
-  });
-
-  await qz.print(config, [
-    {
-      type: 'pixel',
-      format: 'image',
-      flavor: 'base64',
-      data: base64,
-    },
-  ]);
-}
-
-export async function printTestViaQz(printerName: string, storeName: string): Promise<void> {
-  if (!qz.websocket.isActive()) {
-    await qz.websocket.connect({ retries: 1, delay: 1 });
-  }
-
-  const config = qz.configs.create(printerName, { scaleContent: true });
-  const nowStr = new Date().toLocaleString('id-ID');
-  const html = `
-    <html>
-      <body style="font-family: Arial, sans-serif; padding: 16px; color: #000;">
-        <h2 style="margin:0 0 6px 0;">TES CETAK BERHASIL</h2>
-        <p style="margin:0 0 4px 0;"><strong>Toko:</strong> ${escapeHtml(storeName)}</p>
-        <p style="margin:0 0 4px 0;"><strong>Driver Printer:</strong> ${escapeHtml(printerName)}</p>
-        <p style="margin:0;"><strong>Waktu:</strong> ${escapeHtml(nowStr)}</p>
-      </body>
-    </html>
-  `;
-
-  await qz.print(config, [
-    {
-      type: 'pixel',
-      format: 'html',
-      flavor: 'plain',
-      data: html,
-    },
-  ]);
-}
-
 function escapeHtml(text: string): string {
   return String(text || '')
     .replace(/&/g, '&amp;')
@@ -317,29 +215,16 @@ function escapeHtml(text: string): string {
 
 export function formatPrinterError(err: any, mode: PrinterConfig['mode']): string {
   const msg = String(err?.message || err || '');
-  if (mode === 'qz') {
-    if (
-      msg.toLowerCase().includes('unable to establish connection') ||
-      msg.toLowerCase().includes('websocket') ||
-      msg.toLowerCase().includes('connection refused') ||
-      msg.toLowerCase().includes('failed to connect')
-    ) {
-      return 'QZ Tray belum berjalan di komputer ini. Pastikan aplikasi QZ Tray sudah terinstall dan aktif di system tray, lalu klik Hubungkan lagi. Atau gunakan mode Dialog Browser.';
-    }
-    if (msg.toLowerCase().includes('blocked') || msg.toLowerCase().includes('rejected') || msg.toLowerCase().includes('denied')) {
-      return 'Izin akses ditolak di QZ Tray. Klik Allow pada jendela konfirmasi QZ Tray.';
-    }
-  }
   if (msg.toLowerCase().includes('no device selected') || msg.toLowerCase().includes('no port selected') || msg.toLowerCase().includes('cancelled')) {
-    if (mode === 'webusb' || mode === 'webserial' || mode === 'webbluetooth') {
+    if (mode === 'webusb' || mode === 'webbluetooth') {
       return isDesktopApp()
         ? 'Tidak ada perangkat dipilih atau perangkat tidak dapat diakses oleh WebUSB. Untuk printer yang sudah terinstall driver Windows, gunakan mode "Driver Windows (Otomatis)" agar langsung terbaca tanpa perlu Pilih Printer USB.'
-        : 'Pemilihan perangkat dibatalkan atau tidak ada perangkat terdeteksi. Jika printer memakai driver Windows, gunakan mode "Dialog Browser" atau "QZ Tray".';
+        : 'Pemilihan perangkat dibatalkan atau tidak ada perangkat terdeteksi. Jika printer memakai driver Windows, gunakan mode "Dialog Browser".';
     }
     return 'Pemilihan perangkat dibatalkan.';
   }
   if (msg.toLowerCase().includes('access denied') || msg.toLowerCase().includes('claiminterface')) {
-    return 'Perangkat USB sedang dipakai driver Windows. Gunakan mode Dialog Browser (atau Driver Windows Otomatis di aplikasi .EXE / QZ Tray) untuk mencetak.';
+    return 'Perangkat USB sedang dipakai driver Windows. Gunakan mode Dialog Browser (atau Driver Windows Otomatis di aplikasi .EXE) untuk mencetak.';
   }
   return msg || 'Terjadi kesalahan saat menghubungkan ke printer.';
 }
@@ -442,61 +327,7 @@ async function writeBytesToUsb(data: Uint8Array, config?: PrinterConfig): Promis
 }
 
 // =========================================================================
-// 3. WEB SERIAL — Direct Serial / COM / USB-Serial Thermal Printer
-// =========================================================================
-
-export async function connectSerialPrinter(baudRate = 9600): Promise<{ name: string }> {
-  const nav = navigator as any;
-  if (!nav.serial) {
-    throw new Error('Browser ini tidak mendukung Web Serial. Gunakan Google Chrome atau Microsoft Edge.');
-  }
-
-  const port = await nav.serial.requestPort();
-  if (!port.readable && !port.writable) {
-    await port.open({ baudRate });
-  }
-  activeSerialPort = port;
-  const info = port.getInfo?.() || {};
-  const label = info.usbVendorId
-    ? `Port Serial (${info.usbVendorId}:${info.usbProductId})`
-    : `Port Serial (${baudRate} baud)`;
-  return { name: label };
-}
-
-export async function disconnectSerialPrinter(): Promise<void> {
-  if (activeSerialPort) {
-    try {
-      await activeSerialPort.close();
-    } catch {
-      // ignore close errors
-    }
-    activeSerialPort = null;
-  }
-}
-
-async function writeBytesToSerial(data: Uint8Array, baudRate = 9600): Promise<void> {
-  if (!activeSerialPort) {
-    const nav = navigator as any;
-    const ports = nav.serial ? await nav.serial.getPorts() : [];
-    if (ports.length > 0) {
-      activeSerialPort = ports[0];
-      if (!activeSerialPort.writable) {
-        await activeSerialPort.open({ baudRate });
-      }
-    } else {
-      throw new Error('Port Serial belum terhubung. Silakan hubungkan di menu Pengaturan.');
-    }
-  }
-  const writer = activeSerialPort.writable.getWriter();
-  try {
-    await writer.write(data);
-  } finally {
-    writer.releaseLock();
-  }
-}
-
-// =========================================================================
-// 4. WEB BLUETOOTH — Direct Portable Thermal ESC/POS Printer
+// 3. WEB BLUETOOTH — Direct Portable Thermal ESC/POS Printer
 // =========================================================================
 
 export async function connectBluetoothPrinter(): Promise<{ name: string }> {
@@ -659,6 +490,7 @@ export function buildEscPosReceipt(
   const sep = (ch = '-') => line(ch.repeat(cols));
   const lang = settings.invoiceLanguage || (settings.language === 'en' ? 'en' : 'id');
   const isDelivery = invoiceType === 'delivery';
+  const isRefund = Boolean(transaction.isRefund);
 
   // Init
   push([ESC, 0x40]);
@@ -675,15 +507,24 @@ export function buildEscPosReceipt(
   sep('=');
 
   push([ESC, 0x45, 0x01]);
-  line(isDelivery ? (lang === 'en' ? 'DELIVERY NOTE' : 'SURAT JALAN') : (lang === 'en' ? 'INVOICE' : 'NOTA PENJUALAN'));
+  line(
+    isRefund
+      ? (lang === 'en' ? 'REFUND NOTE' : 'NOTA REFUND')
+      : isDelivery
+      ? (lang === 'en' ? 'DELIVERY NOTE' : 'SURAT JALAN')
+      : (lang === 'en' ? 'INVOICE' : 'NOTA PENJUALAN')
+  );
   push([ESC, 0x45, 0x00]);
   line(transaction.id);
+  if (isRefund && transaction.refundSourceId) {
+    line(`Ref: ${transaction.refundSourceId}`);
+  }
   sep();
 
   // Meta
   push([ESC, 0x61, 0x00]); // Left
   line(padRow('Tgl:', new Date(transaction.date).toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US'), cols));
-  line(padRow('Plg:', transaction.customerName || '-', cols));
+  line(padRow('Plg:', cleanCustomerName(transaction.customerName) || '-', cols));
   if (transaction.customerPhone) line(padRow('HP:', transaction.customerPhone, cols));
   if (settings.enableDelivery !== false && transaction.expedition) {
     line(padRow('Via:', transaction.expedition, cols));
@@ -759,7 +600,31 @@ export function buildEscPosReceipt(
 
   sep();
 
-  if (!isDelivery) {
+  if (isRefund) {
+    const rawTotal = transaction.total - (transaction.discount || 0) + (transaction.tax || 0);
+    const refundFeeAmount = Math.max(0, transaction.refundFee || 0);
+    const netRefundTotal = Math.max(0, rawTotal - refundFeeAmount);
+    if (refundFeeAmount > 0) {
+      line(padRow('Nilai Barang', formatRp(rawTotal), cols));
+      line(padRow('Biaya Refund', `-${formatRp(refundFeeAmount)}`, cols));
+    }
+    push([ESC, 0x45, 0x01]);
+    line(padRow('TOTAL REFUND', formatRp(netRefundTotal), cols));
+    push([ESC, 0x45, 0x00]);
+    line(padRow('Metode', transaction.refundMethod === 'deposit' ? 'DEPOSIT' : 'CASH TUNAI', cols));
+    if (transaction.refundMethod === 'deposit' && transaction.depositCode) {
+      line(padRow('Kode Deposit', transaction.depositCode, cols));
+    }
+    if (transaction.refundReason) {
+      sep();
+      line('Keterangan Refund:');
+      for (const l of wrapText(transaction.refundReason, cols)) line(l);
+    }
+    sep();
+    if (settings.invoiceNotes) {
+      for (const l of wrapText(settings.invoiceNotes, cols)) line(l);
+    }
+  } else if (!isDelivery) {
     const grandTotal = transaction.total - (transaction.discount || 0) + (transaction.tax || 0);
     line(padRow('Jumlah', formatRp(transaction.total), cols));
     if (transaction.discount && transaction.discount > 0) {
@@ -771,11 +636,14 @@ export function buildEscPosReceipt(
     push([ESC, 0x45, 0x01]);
     line(padRow('TOTAL', formatRp(grandTotal), cols));
     push([ESC, 0x45, 0x00]);
+    if (transaction.depositUsedAmount && transaction.depositUsedAmount > 0) {
+      line(padRow(`Deposit${transaction.depositUsedCode ? ` (${transaction.depositUsedCode})` : ''}`, `-${formatRp(transaction.depositUsedAmount)}`, cols));
+    }
     line(padRow('Bayar / DP', formatRp(transaction.downPayment || 0), cols));
     if (transaction.restPayment > 0) {
       line(padRow('Sisa Tagihan', formatRp(transaction.restPayment), cols));
-    } else if ((transaction.downPayment || 0) > grandTotal) {
-      line(padRow('Kembalian', formatRp((transaction.downPayment || 0) - grandTotal), cols));
+    } else if ((transaction.downPayment || 0) + (transaction.depositUsedAmount || 0) > grandTotal) {
+      line(padRow('Kembalian', formatRp((transaction.downPayment || 0) + (transaction.depositUsedAmount || 0) - grandTotal), cols));
     }
     line(padRow('Status', transaction.status === 'Completed' ? 'LUNAS' : transaction.status === 'Voided' ? 'BATAL' : 'BELUM LUNAS', cols));
     sep();
@@ -818,14 +686,6 @@ export async function printTestDirect(settings: StoreSettings): Promise<void> {
     return;
   }
 
-  if (cfg.mode === 'qz') {
-    if (!cfg.selectedPrinterName) {
-      throw new Error('Pilih salah satu driver printer terlebih dahulu.');
-    }
-    await printTestViaQz(cfg.selectedPrinterName, settings.name || 'KasirPro Elite');
-    return;
-  }
-
   if (cfg.mode === 'browser') {
     triggerBrowserTestPrint();
     return;
@@ -834,8 +694,6 @@ export async function printTestDirect(settings: StoreSettings): Promise<void> {
   const bytes = buildEscPosTestReceipt(settings, widthMm);
   if (cfg.mode === 'webusb') {
     await writeBytesToUsb(bytes, cfg);
-  } else if (cfg.mode === 'webserial') {
-    await writeBytesToSerial(bytes, cfg.serialBaudRate || 9600);
   } else if (cfg.mode === 'webbluetooth') {
     await writeBytesToBluetooth(bytes);
   } else {
@@ -848,7 +706,7 @@ export async function printTransactionDirect(
   settings: StoreSettings,
   paperSize: PaperSize,
   invoiceType: InvoiceType,
-  captureDataUrl: () => Promise<string | null>,
+  captureDataUrls: () => Promise<string[]>,
   customWidth?: number,
   customHeight?: number
 ): Promise<void> {
@@ -856,38 +714,26 @@ export async function printTransactionDirect(
   const widthMm = cfg.thermalWidth || 58;
 
   if (cfg.mode === 'desktop') {
-    const dataUrl = await captureDataUrl();
-    if (!dataUrl) {
+    const dataUrls = await captureDataUrls();
+    if (!dataUrls || dataUrls.length === 0) {
       throw new Error('Gagal menyiapkan gambar nota untuk dicetak.');
     }
     await printImageViaDesktop(
       cfg.selectedPrinterName,
-      dataUrl,
+      dataUrls,
       paperSize,
       cfg.autoPrintDirect !== false,
       customWidth,
-      customHeight
+      customHeight,
+      settings.paperOrientation || 'portrait',
+      Boolean(settings.paperFullPage)
     );
-    return;
-  }
-
-  if (cfg.mode === 'qz') {
-    if (!cfg.selectedPrinterName) {
-      throw new Error('Driver printer belum dipilih di menu Pengaturan.');
-    }
-    const dataUrl = await captureDataUrl();
-    if (!dataUrl) {
-      throw new Error('Gagal menyiapkan gambar nota untuk dicetak.');
-    }
-    await printImageViaQz(cfg.selectedPrinterName, dataUrl, paperSize, customWidth, customHeight);
     return;
   }
 
   const bytes = buildEscPosReceipt(transaction, settings, invoiceType, widthMm);
   if (cfg.mode === 'webusb') {
     await writeBytesToUsb(bytes, cfg);
-  } else if (cfg.mode === 'webserial') {
-    await writeBytesToSerial(bytes, cfg.serialBaudRate || 9600);
   } else if (cfg.mode === 'webbluetooth') {
     await writeBytesToBluetooth(bytes);
   }
@@ -896,9 +742,7 @@ export async function printTransactionDirect(
 export function getActivePrinterLabel(config?: PrinterConfig): string {
   if (!config || config.mode === 'browser') return 'Dialog Browser';
   if (config.mode === 'desktop') return config.selectedPrinterName || 'Driver Windows (Default)';
-  if (config.mode === 'qz') return config.selectedPrinterName || 'QZ Tray (belum dipilih)';
   if (config.mode === 'webusb') return config.usbDeviceName || 'Thermal USB';
-  if (config.mode === 'webserial') return `Thermal Serial (${config.serialBaudRate || 9600})`;
   if (config.mode === 'webbluetooth') return config.bluetoothDeviceName || 'Thermal Bluetooth';
   return 'Dialog Browser';
 }

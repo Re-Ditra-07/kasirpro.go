@@ -1,7 +1,7 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Product, StoreSettings } from '../types';
-import { Search, Pencil, Sparkles, Package, Lock, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { Search, Pencil, Sparkles, Package, Lock, AlertTriangle, ShieldCheck, X, Trash2 } from 'lucide-react';
 import {
   WarrantyUnit,
   formatWarrantyDuration,
@@ -40,10 +40,29 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
 
   // Verification modal states for security edits and deletes
   const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
-  const [verificationMode, setVerificationMode] = useState<'edit' | 'delete'>('edit');
+  const [verificationMode, setVerificationMode] = useState<'edit' | 'delete' | 'delete_confirm'>('edit');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [inputPassword, setInputPassword] = useState('');
   const [verificationError, setVerificationError] = useState('');
+
+  useEffect(() => {
+    if (!isAdding && !isVerificationModalOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isVerificationModalOpen) {
+          setIsVerificationModalOpen(false);
+          setInputPassword('');
+          setVerificationError('');
+          setPendingDeleteId(null);
+        } else if (isAdding) {
+          setIsAdding(false);
+          setEditingId(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isAdding, isVerificationModalOpen]);
 
   const formatNumberInput = (val: string) => {
     const numericValue = String(val).replace(/\D/g, '');
@@ -121,7 +140,6 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
 
   const handleOpenEdit = (product: Product) => {
     if (!product || !product.id) return;
-    window.scrollTo({ top: 0, behavior: 'smooth' });
     setEditingId(String(product.id));
     const dur = product.warrantyDuration ?? 0;
     const unit: WarrantyUnit = product.warrantyUnit ?? 'day';
@@ -140,14 +158,31 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
     setIsAdding(true);
   };
 
+  const executePendingDelete = (id: string) => {
+    const targetId = String(id).trim();
+    const productToDelete = products.find(p => String(p.id).trim() === targetId);
+    if (productToDelete) {
+      onAddActivityLog(
+        'Hapus Barang',
+        `Menghapus produk "${productToDelete.name}" (${productToDelete.category === 'JASA' ? 'Jasa' : 'Barang'}) dari database`,
+        'product'
+      );
+    }
+    onDeleteProduct(targetId);
+    if (editingId === targetId) {
+      setIsAdding(false);
+      setEditingId(null);
+    }
+  };
+
   const handleDelete = (e: React.MouseEvent, id: string) => {
     e.preventDefault();
     e.stopPropagation();
     
     if (!id) return;
     
-    // Gated by Admin password per user request
-    setVerificationMode('delete');
+    const requirePassword = settings?.enableDeleteStockPassword !== false;
+    setVerificationMode(requirePassword ? 'delete' : 'delete_confirm');
     setPendingDeleteId(id);
     setIsVerificationModalOpen(true);
     setInputPassword('');
@@ -264,6 +299,14 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
       } else {
         setVerificationError('Sandi Edit Stok salah! Pengubahan dibatalkan.');
       }
+    } else if (verificationMode === 'delete_confirm') {
+      setIsVerificationModalOpen(false);
+      setInputPassword('');
+      setVerificationError('');
+      if (pendingDeleteId) {
+        executePendingDelete(pendingDeleteId);
+        setPendingDeleteId(null);
+      }
     } else {
       const targetPassword = settings?.adminPassword || '1234';
       if (inputPassword === targetPassword) {
@@ -272,20 +315,7 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
         setVerificationError('');
         
         if (pendingDeleteId) {
-          const targetId = String(pendingDeleteId).trim();
-          const productToDelete = products.find(p => String(p.id).trim() === targetId);
-          if (productToDelete) {
-            onAddActivityLog(
-              'Hapus Barang',
-              `Menghapus produk "${productToDelete.name}" (${productToDelete.category === 'JASA' ? 'Jasa' : 'Barang'}) dari database`,
-              'product'
-            );
-          }
-          onDeleteProduct(targetId);
-          if (editingId === targetId) {
-            setIsAdding(false);
-            setEditingId(null);
-          }
+          executePendingDelete(pendingDeleteId);
           setPendingDeleteId(null);
         }
       } else {
@@ -373,201 +403,237 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
         </div>
       </header>
 
+      {/* Form Tambah / Edit Produk terpisah dalam Modal agar edit langsung di posisi produk */}
       {isAdding && (
-        <div className={`p-5 rounded-xl shadow-md border animate-in zoom-in-95 duration-200 ${editingId ? 'bg-amber-50 border-amber-200' : 'bg-white border-blue-100'}`}>
-          <div className="mb-4">
-            <h3 className="text-lg font-bold text-slate-800">
-              {editingId ? t.edit_product : 'Tambah Produk / Jasa'}
-            </h3>
-          </div>
-          
-          <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
-            {/* Row 1 */}
-            <div className="md:col-span-5">
-              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.product_name_label}</label>
-              <input 
-                autoFocus
-                type="text" 
-                required
-                value={formData.name}
-                onChange={e => setFormData({...formData, name: e.target.value})}
-                placeholder={t.product_name_placeholder}
-                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
-              />
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.resi}</label>
-              <input 
-                type="text" 
-                value={formData.resi}
-                onChange={e => setFormData({...formData, resi: e.target.value})}
-                placeholder="Ex: RESI-01"
-                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
-              />
-            </div>
-            <div className="md:col-span-4">
-              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.price}</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">Rp</span>
-                <input 
-                  type="text" 
-                  required
-                  inputMode="numeric"
-                  value={formatNumberInput(formData.price)}
-                  onChange={e => setFormData({...formData, price: parseNumberInput(e.target.value)})}
-                  placeholder="0"
-                  className="w-full pl-9 pr-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm transition-all text-xs"
-                />
-              </div>
-            </div>
-            
-            {/* Row 2 */}
-            <div className="md:col-span-3">
-              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.category}</label>
-              <select 
-                value={formData.category}
-                onChange={e => setFormData({...formData, category: e.target.value})}
-                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm text-xs"
-              >
-                <option value="BARANG">{t.goods}</option>
-                <option value="JASA">{t.service}</option>
-              </select>
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.sat}</label>
-              <select 
-                value={formData.unit}
-                onChange={e => setFormData({...formData, unit: e.target.value})}
-                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm text-xs"
-              >
-                {units.map(u => (
-                  <option key={u} value={u}>{u}</option>
-                ))}
-              </select>
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.cost_price}</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">Rp</span>
-                <input 
-                  type="text" 
-                  inputMode="numeric"
-                  value={formatNumberInput(formData.costPrice)}
-                  onChange={e => setFormData({...formData, costPrice: parseNumberInput(e.target.value)})}
-                  placeholder="0"
-                  className="w-full pl-9 pr-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm transition-all text-xs"
-                />
-              </div>
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.supplier}</label>
-              <input 
-                type="text" 
-                value={formData.supplier}
-                onChange={e => setFormData({...formData, supplier: e.target.value})}
-                placeholder="Ex: PT. Jaya Abadi"
-                className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
-              />
-            </div>
-
-            {/* Row 3: Menu Garansi Produk / Jasa (Mengikuti status Fitur Garansi di Pengaturan) */}
-            {settings.enableWarranty && (
-            <div className="md:col-span-12">
-              <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <div className="flex items-center gap-1.5 text-slate-800">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span className="text-xs font-black uppercase tracking-wider">{t.warranty || 'Garansi'}:</span>
-                  </div>
-
-                  {/* Stepper Jumlah Waktu */}
-                  <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => handleStepWarranty(-1)}
-                      disabled={formData.warrantyDuration <= 0}
-                      className={`w-6 h-6 rounded text-xs flex items-center justify-center transition-colors shadow-2xs active:scale-95 ${
-                        formData.warrantyDuration <= 0
-                          ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
-                          : 'bg-slate-50 hover:bg-slate-200 text-slate-700 font-black cursor-pointer'
-                      }`}
-                      title="Kurangi"
-                    >
-                      -
-                    </button>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={warrantyInputStr}
-                      onChange={(e) => handleWarrantyInputChange(e.target.value)}
-                      onBlur={handleWarrantyBlur}
-                      className="w-10 text-center font-black text-xs text-slate-800 bg-transparent outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleStepWarranty(1)}
-                      className="w-6 h-6 rounded bg-slate-50 hover:bg-slate-200 text-slate-700 font-black text-xs flex items-center justify-center transition-colors shadow-2xs active:scale-95 cursor-pointer"
-                      title="Tambah"
-                    >
-                      +
-                    </button>
-                  </div>
-
-                  {/* Pilihan Type Garansi */}
-                  <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
-                    {[
-                      { id: 'day' as const, label: t.warranty_day || 'Hari' },
-                      { id: 'week' as const, label: t.warranty_week || 'Minggu' },
-                      { id: 'month' as const, label: t.warranty_month || 'Bulan' },
-                      { id: 'year' as const, label: t.warranty_year || 'Tahun' },
-                    ].map((u) => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => handleSelectWarrantyUnit(u.id)}
-                        className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${
-                          formData.warrantyUnit === u.id
-                            ? 'bg-emerald-600 text-white shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                        }`}
-                      >
-                        {u.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Status Ringkas */}
-                {formData.warrantyDuration > 0 ? (
-                  <div className="flex items-center gap-1.5 text-[11px] font-black text-emerald-800 bg-emerald-50 px-3 py-1 rounded-lg border border-emerald-200/70 shadow-2xs">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>{formatWarrantyDuration(formData.warrantyDuration, formData.warrantyUnit, settings.language || 'id')}</span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 bg-white px-3 py-1 rounded-lg border border-slate-200/70 shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-slate-300"></span>
-                    <span>{t.no_warranty || 'Tanpa Garansi'}</span>
-                  </div>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => { setIsAdding(false); setEditingId(null); }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-4xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl shadow-2xl border animate-in zoom-in-95 duration-200 ${
+              editingId ? 'bg-amber-50 border-amber-300' : 'bg-white border-blue-100'
+            }`}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3 border-b border-slate-200/70 pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                  {editingId ? (
+                    <>
+                      <Pencil className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>{t.edit_product}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Package className="w-4 h-4 text-blue-600 shrink-0" />
+                      <span>Tambah Produk / Jasa</span>
+                    </>
+                  )}
+                </h3>
+                {editingId && (
+                  <p className="text-[11px] font-medium text-amber-700 mt-0.5">
+                    Perubahan akan langsung disimpan tanpa mengubah posisi daftar produk Anda.
+                  </p>
                 )}
               </div>
-            </div>
-            )}
-            <div className="md:col-span-12 flex justify-end gap-2 mt-2 border-t pt-4 border-slate-200/50">
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={() => { setIsAdding(false); setEditingId(null); }}
-                className="px-4 py-2 text-slate-500 font-bold hover:bg-slate-100 rounded-lg transition-colors text-xs"
+                className="w-8 h-8 rounded-lg bg-white/80 hover:bg-slate-200/80 text-slate-500 flex items-center justify-center transition-colors border border-slate-200/60"
+                title="Tutup"
               >
-                {t.cancel}
-              </button>
-              <button 
-                type="submit" 
-                className={`${editingId ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'} text-white px-5 py-2 rounded-lg font-bold transition-all active:scale-95 shadow-md text-xs`}
-              >
-                {editingId ? t.save_changes : t.add_to_db}
+                <X className="w-4 h-4" />
               </button>
             </div>
-          </form>
+            
+            <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+              {/* Row 1 */}
+              <div className="md:col-span-5">
+                <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.product_name_label}</label>
+                <input 
+                  autoFocus
+                  type="text" 
+                  required
+                  value={formData.name}
+                  onChange={e => setFormData({...formData, name: e.target.value})}
+                  placeholder={t.product_name_placeholder}
+                  className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.resi}</label>
+                <input 
+                  type="text" 
+                  value={formData.resi}
+                  onChange={e => setFormData({...formData, resi: e.target.value})}
+                  placeholder="Ex: RESI-01"
+                  className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.price}</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">Rp</span>
+                  <input 
+                    type="text" 
+                    required
+                    inputMode="numeric"
+                    value={formatNumberInput(formData.price)}
+                    onChange={e => setFormData({...formData, price: parseNumberInput(e.target.value)})}
+                    placeholder="0"
+                    className="w-full pl-9 pr-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm transition-all text-xs"
+                  />
+                </div>
+              </div>
+              
+              {/* Row 2 */}
+              <div className="md:col-span-3">
+                <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.category}</label>
+                <select 
+                  value={formData.category}
+                  onChange={e => setFormData({...formData, category: e.target.value})}
+                  className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm text-xs"
+                >
+                  <option value="BARANG">{t.goods}</option>
+                  <option value="JASA">{t.service}</option>
+                </select>
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.sat}</label>
+                <select 
+                  value={formData.unit}
+                  onChange={e => setFormData({...formData, unit: e.target.value})}
+                  className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm text-xs"
+                >
+                  {units.map(u => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.cost_price}</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">Rp</span>
+                  <input 
+                    type="text" 
+                    inputMode="numeric"
+                    value={formatNumberInput(formData.costPrice)}
+                    onChange={e => setFormData({...formData, costPrice: parseNumberInput(e.target.value)})}
+                    placeholder="0"
+                    className="w-full pl-9 pr-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-bold shadow-sm transition-all text-xs"
+                  />
+                </div>
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[9px] font-black text-slate-400 mb-1 uppercase tracking-widest">{t.supplier}</label>
+                <input 
+                  type="text" 
+                  value={formData.supplier}
+                  onChange={e => setFormData({...formData, supplier: e.target.value})}
+                  placeholder="Ex: PT. Jaya Abadi"
+                  className="w-full px-3.5 py-2 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-400 outline-none font-medium shadow-sm transition-all text-xs"
+                />
+              </div>
+
+              {/* Row 3: Menu Garansi Produk / Jasa (Mengikuti status Fitur Garansi di Pengaturan) */}
+              {settings.enableWarranty && (
+              <div className="md:col-span-12">
+                <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <div className="flex items-center gap-1.5 text-slate-800">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-xs font-black uppercase tracking-wider">{t.warranty || 'Garansi'}:</span>
+                    </div>
+
+                    {/* Stepper Jumlah Waktu */}
+                    <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={() => handleStepWarranty(-1)}
+                        disabled={formData.warrantyDuration <= 0}
+                        className={`w-6 h-6 rounded text-xs flex items-center justify-center transition-colors shadow-2xs active:scale-95 ${
+                          formData.warrantyDuration <= 0
+                            ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
+                            : 'bg-slate-50 hover:bg-slate-200 text-slate-700 font-black cursor-pointer'
+                        }`}
+                        title="Kurangi"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={warrantyInputStr}
+                        onChange={(e) => handleWarrantyInputChange(e.target.value)}
+                        onBlur={handleWarrantyBlur}
+                        className="w-10 text-center font-black text-xs text-slate-800 bg-transparent outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleStepWarranty(1)}
+                        className="w-6 h-6 rounded bg-slate-50 hover:bg-slate-200 text-slate-700 font-black text-xs flex items-center justify-center transition-colors shadow-2xs active:scale-95 cursor-pointer"
+                        title="Tambah"
+                      >
+                        +
+                      </button>
+                    </div>
+
+                    {/* Pilihan Type Garansi */}
+                    <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
+                      {[
+                        { id: 'day' as const, label: t.warranty_day || 'Hari' },
+                        { id: 'week' as const, label: t.warranty_week || 'Minggu' },
+                        { id: 'month' as const, label: t.warranty_month || 'Bulan' },
+                        { id: 'year' as const, label: t.warranty_year || 'Tahun' },
+                      ].map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => handleSelectWarrantyUnit(u.id)}
+                          className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${
+                            formData.warrantyUnit === u.id
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                          }`}
+                        >
+                          {u.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Status Ringkas */}
+                  {formData.warrantyDuration > 0 ? (
+                    <div className="flex items-center gap-1.5 text-[11px] font-black text-emerald-800 bg-emerald-50 px-3 py-1 rounded-lg border border-emerald-200/70 shadow-2xs">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>{formatWarrantyDuration(formData.warrantyDuration, formData.warrantyUnit, settings.language || 'id')}</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 bg-white px-3 py-1 rounded-lg border border-slate-200/70 shadow-2xs">
+                      <span className="w-2 h-2 rounded-full bg-slate-300"></span>
+                      <span>{t.no_warranty || 'Tanpa Garansi'}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+              )}
+              <div className="md:col-span-12 flex justify-end gap-2 mt-2 border-t pt-4 border-slate-200/50">
+                <button 
+                  type="button" 
+                  onClick={() => { setIsAdding(false); setEditingId(null); }}
+                  className="px-4 py-2 text-slate-500 font-bold hover:bg-slate-100 rounded-lg transition-colors text-xs"
+                >
+                  {t.cancel}
+                </button>
+                <button 
+                  type="submit" 
+                  className={`${editingId ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'} text-white px-5 py-2 rounded-lg font-bold transition-all active:scale-95 shadow-md text-xs`}
+                >
+                  {editingId ? t.save_changes : t.add_to_db}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -676,48 +742,64 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
         </div>
       </div>
 
-      {/* Verification Modal for Inventory editing / deleting */}
+      {/* Verification / Delete Confirmation Modal for Inventory editing / deleting */}
       {isVerificationModalOpen && (
         <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="p-6 text-center space-y-4">
-              <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
-                <Lock className="w-6 h-6" />
+              <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-inner ${
+                verificationMode === 'delete_confirm' ? 'bg-red-50 text-red-600' : 'bg-blue-50 text-blue-600'
+              }`}>
+                {verificationMode === 'delete_confirm' ? (
+                  <Trash2 className="w-6 h-6" />
+                ) : (
+                  <Lock className="w-6 h-6" />
+                )}
               </div>
               <div className="space-y-1">
                 <h3 className="text-lg font-black text-slate-800">
-                  {verificationMode === 'edit' ? 'Sandi Edit Stok Dibutuhkan' : 'Hapus Stok Membutuhkan Admin'}
+                  {verificationMode === 'edit'
+                    ? 'Sandi Edit Stok Dibutuhkan'
+                    : verificationMode === 'delete_confirm'
+                    ? 'Hapus Produk Ini?'
+                    : 'Hapus Stok Membutuhkan Admin'}
                 </h3>
                 <p className="text-xs text-slate-400">
                   {verificationMode === 'edit'
                     ? 'Masukkan sandi khusus edit stok untuk menyimpan perubahan barang.'
+                    : verificationMode === 'delete_confirm'
+                    ? `Yakin ingin menghapus "${
+                        products.find(p => String(p.id).trim() === String(pendingDeleteId).trim())?.name || 'produk ini'
+                      }" dari database?`
                     : 'Fitur penghapusan stok membutuhkan Password Administrator.'}
                 </p>
               </div>
             </div>
             
             <form onSubmit={handleVerifyPassword} className="p-6 pt-0 space-y-4">
-              <div className="space-y-2">
-                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                  {verificationMode === 'edit' ? 'Sandi Edit Stok' : 'Password Administrator'}
-                </label>
-                <input 
-                  type="password"
-                  value={inputPassword}
-                  onChange={(e) => {
-                    setInputPassword(e.target.value);
-                    if (verificationError) setVerificationError('');
-                  }}
-                  placeholder="Masukkan password..."
-                  className="w-full px-4 py-3 bg-slate-50 text-slate-900 rounded-xl border border-slate-100 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none transition-all shadow-inner font-medium text-sm font-bold"
-                  autoFocus
-                />
-                {verificationError && (
-                  <p className="text-xs text-red-500 font-bold flex items-center gap-1">
-                    <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" /> {verificationError}
-                  </p>
-                )}
-              </div>
+              {verificationMode !== 'delete_confirm' && (
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                    {verificationMode === 'edit' ? 'Sandi Edit Stok' : 'Password Administrator'}
+                  </label>
+                  <input 
+                    type="password"
+                    value={inputPassword}
+                    onChange={(e) => {
+                      setInputPassword(e.target.value);
+                      if (verificationError) setVerificationError('');
+                    }}
+                    placeholder="Masukkan password..."
+                    className="w-full px-4 py-3 bg-slate-50 text-slate-900 rounded-xl border border-slate-100 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none transition-all shadow-inner font-bold text-sm"
+                    autoFocus
+                  />
+                  {verificationError && (
+                    <p className="text-xs text-red-500 font-bold flex items-center gap-1">
+                      <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" /> {verificationError}
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
@@ -733,9 +815,13 @@ const Inventory: React.FC<InventoryProps> = ({ products, setProducts, onDeletePr
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-100 transition-all active:scale-95"
+                  className={`flex-1 py-3 text-white font-bold text-xs rounded-xl shadow-lg transition-all active:scale-95 ${
+                    verificationMode === 'delete_confirm'
+                      ? 'bg-red-600 hover:bg-red-700 shadow-red-100'
+                      : 'bg-blue-600 hover:bg-blue-700 shadow-blue-100'
+                  }`}
                 >
-                  Verifikasi
+                  {verificationMode === 'delete_confirm' ? 'Ya, Hapus' : 'Verifikasi'}
                 </button>
               </div>
             </form>

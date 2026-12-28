@@ -472,6 +472,9 @@
             .no-print {
                 display: none !important;
             }
+            body:not(.printing-test) #root {
+                display: none !important;
+            }
             body:not(.printing-test) #print-area {
                 display: block !important;
                 visibility: visible !important;

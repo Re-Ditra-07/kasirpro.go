@@ -14,6 +14,7 @@
         "express": "^5.2.1",
         "express-session": "^1.19.0",
         "googleapis": "^171.4.0",
+        "html-to-image": "^2.3.38",
         "html2canvas": "^1.4.1",
         "isomorphic-fetch": "^3.0.0",
         "jspdf": "^4.2.1",
@@ -529,6 +530,8 @@
     "has-tostringtag": ["has-tostringtag@1.0.2", "", { "dependencies": { "has-symbols": "^1.0.3" } }, "sha512-NqADB8VjPFLM2V0VvHUewwwsw0ZWBaIdgo+ieHtK3hasLz4qeCRjYcqfB6AQrBggRKppKF8L52/VqdVsO47Dlw=="],
 
     "hasown": ["hasown@2.0.2", "", { "dependencies": { "function-bind": "^1.1.2" } }, "sha512-0hJU9SCPvmMzIBdZFqNPXWa6dqh7WdH0cII9y+CyS8rG3nL48Bclra9HmKhVVUHyPWNH5Y7xDwAB7bfgSjkUMQ=="],
+
+    "html-to-image": ["html-to-image@2.3.38", "", {}, "sha512-1Qxun3ax6SD1hHTCcVi3bwc2MroU3CiBGeLwXP8oQVVJY9C4U410tYoUzo5LxJP57xJ98IsOP9R26lS/18/tEw=="],
 
     "html2canvas": ["html2canvas@1.4.1", "", { "dependencies": { "css-line-break": "^2.1.0", "text-segmentation": "^1.0.3" } }, "sha512-fPU6BHNpsyIhr8yyMpTLLxAbkaK8ArIBcmZIRiBLiDhjeqvXolaEmDGmELFuX9I4xDcaKKcJl+TKZLqruBbmWA=="],
 

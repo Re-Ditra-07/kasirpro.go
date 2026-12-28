@@ -37,9 +37,15 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'dashboard' as View, label: t.dashboard, icon: LayoutDashboard },
     { id: 'cashier' as View, label: t.cashier, icon: ShoppingCart },
     { id: 'history' as View, label: t.history, icon: Receipt },
-    { id: 'inventory' as View, label: t.inventory, icon: Package },
-    { id: 'sales_traffic' as View, label: t.sales_traffic, icon: TrendingUp },
   ];
+
+  if (isAdminLoggedIn || settings.showInventoryToCashier) {
+    menuItems.push({ id: 'inventory' as View, label: t.inventory, icon: Package });
+  }
+
+  if (isAdminLoggedIn || settings.showSalesTrafficToCashier) {
+    menuItems.push({ id: 'sales_traffic' as View, label: t.sales_traffic, icon: TrendingUp });
+  }
 
   if (isAdminLoggedIn) {
     menuItems.push(
